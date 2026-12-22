@@ -1,0 +1,14 @@
+# Yalnizca asagida izin verilenler depoya girer.
+*
+!/.gitignore
+!/README.md
+!/LICENSE
+!/extensions/
+!/extensions/hyp-yardimcisi/
+!/extensions/hyp-yardimcisi/**
+
+# Izinli klasorde bile asla girmeyecekler
+*.pem
+*.key
+.env
+*Yedek*

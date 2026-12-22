@@ -1,0 +1,81 @@
+{
+  "manifest_version": 3,
+  "name": "HYP Yardımcısı — ASM Çözüm",
+  "version": "2.0.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuskTOmMI9hTVuKy6LskBAy3TuJydtU9GIrNYwV0K9P9YY9EBNYhISEjQjFvfgSGEAxk1EMuyhNX7dP/5/oJGqWWX8QiqCF8m06yep1/ge/oGQwBwwFt0dmqhZ3MOVIb6WEt0rCObfPARxRyvkmsgb7UpQbbm1pw2p7iWGuyMXtovXIlE/uPyBRacEgfVoxMo+LBnnWPwIy5g2DU65+Qe3BDbsShnyQ8XDGDC2MWv9we6hIDVTVVgbGadrZV8uc6fpJd3mTB+gCeQLQVpi1JIW238Pl6XtwCD6VEWldjf5pLkzixs92SlTVtu8MhkcGLv3qDxFAYAuaUJK/V6gvM2SQIDAQAB",
+  "description": "HYP ve SINA için aile hekimliği yardımcısı: hedef takibi ve muayeneye davet kolaylığı.",
+  "permissions": [
+    "storage",
+    "alarms",
+    "tabs"
+  ],
+  "host_permissions": [
+    "https://sina.saglik.gov.tr/*",
+    "https://hyp.saglik.gov.tr/*"
+  ],
+  "background": {
+    "service_worker": "src/background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://sina.saglik.gov.tr/*"
+      ],
+      "exclude_matches": [
+        "https://sina.saglik.gov.tr/auth/*"
+      ],
+      "js": [
+        "src/sina-interceptor.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://sina.saglik.gov.tr/*"
+      ],
+      "js": [
+        "src/sina-content.js"
+      ],
+      "css": [
+        "src/sina-panel.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://hyp.saglik.gov.tr/*"
+      ],
+      "js": [
+        "src/hyp-content.js",
+        "src/hyp-davet.js",
+        "src/hyp-hizli.js"
+      ],
+      "css": [
+        "src/hyp-panel.css"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_popup": "src/popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "options_ui": {
+    "page": "src/settings.html",
+    "open_in_tab": true
+  },
+  "content_security_policy": {
+    "extension_pages": "default-src 'self'; script-src 'self'"
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png",
+    "256": "icons/icon256.png"
+  }
+}
