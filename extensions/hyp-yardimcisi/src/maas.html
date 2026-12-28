@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Maaş Simülasyonu — HYP Yardımcısı</title>
+<link rel="stylesheet" href="maas.css">
+</head>
+<body>
+<header>
+  <img src="../icons/icon48.png" alt="">
+  <h1>Maaş Simülasyonu</h1>
+  <p>Bordro ve maaş verisi yalnız bu sekmede işlenir; saklanmaz, hiçbir dış kaynağa iletilmez.</p>
+</header>
+
+<main>
+  <!-- ── Sol: adımlar ── -->
+  <div id="adimlar">
+    <p class="aciklama">Alan renkleri:
+      <em data-tur="sina">SİNA / HYP</em> <em data-tur="bordro">bordro</em> <em data-tur="resmi">resmî oran</em>
+      <em data-tur="elle">elle girildi</em> <em data-tur="dikkat">eksik veya tahmin</em></p>
+
+    <section class="adim" id="adim-1">
+      <h2>Önceki ayın bordrosu</h2>
+      <div class="govde">
+        <label class="dosya" id="dosya-alani">
+          <input type="file" id="dosya" accept="application/pdf">
+          <b id="dosya-adi">Bordro PDF'ini seçin</b>
+          <span id="dosya-ipucu">veya buraya sürükleyin</span>
+        </label>
+        <p id="bordro-durum" class="durum" role="status"></p>
+      </div>
+    </section>
+
+    <section class="adim" id="adim-2">
+      <h2>HYP ve SİNA verisi <span id="donem"></span></h2>
+      <div class="govde">
+        <label class="satir">Birim <select id="birim"></select></label>
+        <div class="dugmeler">
+          <button id="btn-hedef">Hedefleri Çek (SİNA)</button>
+          <button id="btn-hyp" hidden>Yapılanları Güncelle (HYP)</button>
+        </div>
+        <p class="ipucu">SİNA tuşu hedefleri, nüfusu, muayeneyi, memnuniyeti, aşı ve izlemleri tek seferde okur.</p>
+        <p id="kayit-durum" class="durum" role="status"></p>
+        <p id="sina-durum" class="durum" role="status"></p>
+
+        <details id="ayrinti-kriterler">
+          <summary>Kriterler <span id="ozet-kriterler"></span><em id="kaynak-kriterler"></em></summary>
+          <table id="kriterler">
+            <thead><tr><th>Kriter</th><th>Gereken</th><th>Yapılan</th><th>Devir</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </details>
+        <details id="ayrinti-kht">
+          <summary>KHT <span id="ozet-kht"></span><em id="kaynak-kht"></em></summary>
+          <p>Hipertansiyon, diyabet, KVR ve obezite taramalarından hesaplanır. Hedefi aşan tarama, eksik kalanı kapatmaz.</p>
+          <table id="kht-dokum"></table>
+        </details>
+        <details id="ayrinti-nufus">
+          <summary>Nüfus <span id="ozet-nufus"></span><em id="kaynak-nufus"></em></summary>
+          <div class="izgara" id="nufus"></div>
+        </details>
+        <details id="ayrinti-muayene">
+          <summary>Muayene <span id="ozet-muayene"></span><em id="kaynak-muayene"></em></summary>
+          <div class="izgara">
+            <label>Muayene sayısı <input type="number" id="muayeneSayisi" min="0" step="1"></label>
+            <label>Muayene günü <input type="number" id="muayeneGunu" min="0" step="0.5"></label>
+            <label>Günlük hedef <input type="number" id="gunlukHedef" min="0" step="0.01"></label>
+          </div>
+        </details>
+        <details id="ayrinti-izlem">
+          <summary>Aşı ve izlemler <span id="ozet-izlem"></span><em id="kaynak-izlem"></em></summary>
+          <p>Her biri için yapılanın gerekene oranı. %99'un altındaki her kalem brüt ücretten kesinti getirir.</p>
+          <div class="izgara">
+            <label>Aşı (%) <input type="number" id="p-asi" min="0" max="100" step="0.01" placeholder="100"></label>
+            <label>Gebe izlem (%) <input type="number" id="p-gebe" min="0" max="100" step="0.01" placeholder="100"></label>
+            <label>Lohusa izlem (%) <input type="number" id="p-lohusa" min="0" max="100" step="0.01" placeholder="100"></label>
+            <label>Bebek-çocuk izlem (%) <input type="number" id="p-bebekCocuk" min="0" max="100" step="0.01" placeholder="100"></label>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <section class="adim" id="adim-3">
+      <h2>Vergi dilimleri ve zam</h2>
+      <div class="govde">
+        <div class="dugmeler"><button id="btn-oran" class="ikincil">Resmî kaynaklardan güncelle</button></div>
+        <p id="oran-durum" class="durum" role="status"></p>
+
+        <div id="vergi-not" hidden></div>
+        <details id="ayrinti-vergi">
+          <summary><span id="vergi-baslik" class="ad"></span> <span id="ozet-vergi"></span><em id="kaynak-vergi"></em></summary>
+          <table id="dilimler">
+            <thead><tr><th>Dilim</th><th>Üst sınır (TL)</th><th>Oran (%)</th></tr></thead>
+            <tbody></tbody>
+          </table>
+          <div class="izgara">
+            <label>Aylık brüt asgari ücret (TL) <input type="number" id="v-asgari" min="0" step="0.01"></label>
+            <div class="tutar" title="Bordrodaki G.V.İ satırı. Asgari ücretin vergisi kadardır; başka birime vekâlet varsa azalır.">Uygulanacak vergi istisnası (G.V.İ) <output id="gvi"></output></div>
+          </div>
+          <button id="btn-vergi-sil" class="ikincil" hidden>Elle girileni sil</button>
+        </details>
+
+        <div id="zam-not" hidden></div>
+        <details id="ayrinti-zam">
+          <summary><span id="zam-baslik" class="ad"></span> <span id="ozet-zam"></span><em id="kaynak-zam"></em></summary>
+          <div class="izgara">
+            <label>Toplu sözleşme zammı (%) <input type="number" id="z-sozlesme" min="0" step="0.01"></label>
+            <label>Önceki 6 ayın enflasyonu (%) <input type="number" id="z-enflasyon" min="0" step="0.01"></label>
+            <label>Seyyanen ek (TL) <input type="number" id="z-seyyanen" min="0" step="0.01"></label>
+            <label>Toplam zam (%) <input type="number" id="z-toplam" min="0" step="0.01"></label>
+          </div>
+          <button id="btn-zam-sil" class="ikincil" hidden>Elle girileni sil</button>
+        </details>
+      </div>
+    </section>
+
+    <section class="adim" id="adim-4">
+      <h2>Sizden istenenler</h2>
+      <div class="govde">
+        <h3>Teşvik ve ödemeler</h3>
+        <div class="kutular">
+          <label><input type="checkbox" id="basvuruVar"> Başvuru</label>
+          <label><input type="checkbox" id="memnuniyetVar"> Memnuniyet <span id="memnuniyet-kaynak"></span></label>
+          <label><input type="checkbox" id="abVar"> AB</label>
+          <label><input type="checkbox" id="aeVar"> AE</label>
+          <label><input type="checkbox" id="ppiVar"> PPİ</label>
+          <label><input type="checkbox" id="destekVar"> Destek ödemesi</label>
+          <label><input type="checkbox" id="sendikali"> Sendika üyeliği</label>
+        </div>
+
+        <h3>1 yıldır gelmeyen hasta</h3>
+        <div class="satir">
+          <select id="gelmeyenTipi" aria-label="Gelmeyen sayısı nasıl alınsın">
+            <option value="onceki">geçen ayın oranı</option>
+            <option value="toplam">toplam sayı</option>
+            <option value="grup">grup grup</option>
+          </select>
+          <input type="number" id="gelmeyenToplam" min="0" aria-label="Toplam gelmeyen" hidden>
+          <em id="kaynak-gelmeyen"></em>
+        </div>
+        <div class="izgara" id="gruplar" hidden></div>
+
+        <h3>İzin, rapor ve vekâlet <small>yoksa boş bırakın</small></h3>
+        <div class="izgara">
+          <label>İzin günü <input type="number" id="izinGunu" min="0"></label>
+          <label>Rapor günü <input type="number" id="raporGunu" min="0"></label>
+          <label>SAHU günü <input type="number" id="sahuGunu" min="0"></label>
+          <label>Onaylı eğitim günü <input type="number" id="egitimGunu" min="0"></label>
+          <label>Vekâlet günü <input type="number" id="vekaletGunu" min="0" max="31"></label>
+          <label>Vekâlet edilen hekimin puanı <input type="number" id="vekaletPuani" min="0" step="0.01" placeholder="bilmiyorsanız boş"></label>
+        </div>
+
+        <h3>Özel sigorta <small>yoksa boş bırakın</small></h3>
+        <div class="satir sigorta">
+          <label>Yatırılacak tutar (TL) <input type="number" id="sigortaTl" min="0" step="0.01"></label>
+          <div title="Bu prim yatırılmasaydı ödenecek fazladan gelir vergisi">Sigortanın vergi kazancı <output id="sigorta-kazanc"></output></div>
+          <label id="doviz-sec" hidden><input type="checkbox" id="dovizli" checked> Döviz kuruna göre güncelle</label>
+        </div>
+        <p id="sigorta-not" class="durum" role="status"></p>
+
+        <h3>Ek gelir <small>yoksa boş bırakın</small></h3>
+        <div class="izgara">
+          <label>Ücretli işlem geliri (net, TL) <input type="text" id="ucretli" placeholder="örn. 1000; 500,50"></label>
+        </div>
+
+        <details id="ayrinti-istisna">
+          <summary>İstisnai durumlar <span id="ozet-istisna"></span></summary>
+          <div class="izgara">
+            <label>Ödenen çalışma günü <input type="number" id="calismaGunu" min="0" max="31" placeholder="tam ay"></label>
+            <label>Maaş alacağı (brüt TL) <input type="number" id="maasAlacagi" min="0" step="0.01" placeholder="iade, fark"></label>
+            <label>Gider alacağı (TL) <input type="number" id="giderAlacagi" min="0" step="0.01"></label>
+            <label>Terfi: yeni derece <input type="number" id="terfiDerece" min="1" max="8" step="1" placeholder="terfi yoksa boş"></label>
+            <label>Terfi: yeni kademe <input type="number" id="terfiKademe" min="1" max="9" step="1" placeholder="terfi yoksa boş"></label>
+            <label>Engellilik indirimi <select id="engellilikDerecesi">
+              <option value="0">yok</option><option value="1">1. derece</option><option value="2">2. derece</option><option value="3">3. derece</option>
+            </select></label>
+            <label>Zorunlu BES kesintisi (%) <input type="number" id="besOrani" min="0" max="100" step="0.01" placeholder="yok"></label>
+            <label>İcra, nafaka, lojman, borç (TL) <input type="number" id="digerKesinti" min="0" step="0.01" placeholder="yok"></label>
+            <label>SGK'dan alınan rapor parası (TL) <input type="number" id="isGoremezlikOdenegi" min="0" step="0.01" placeholder="yok"></label>
+            <label>Gezici hizmet: köy yolu (km) <input type="number" id="geziciKm" min="0" step="0.1" placeholder="yok"></label>
+            <label>Gezici hizmet: kişi sayısı <input type="number" id="geziciKisi" min="0" step="1" placeholder="yok"></label>
+            <label>Bu vergi yılında indirilen sigorta (TL) <input type="number" id="oncekiSigortaIndirimi" min="0" step="0.01" placeholder="bilmiyorsanız boş"></label>
+            <label>Afet bölgesi: önceki muayene oranı (%) <input type="number" id="muayeneTaban" min="0" max="100" step="0.01" placeholder="afet yoksa boş"></label>
+            <label>Afet bölgesi: önceki TT katsayısı <input type="number" id="ttTaban" min="0" max="1.5" step="0.000001" placeholder="afet yoksa boş"></label>
+            <label>Özel sigorta poliçesi <select id="sigortaTuru">
+              <option value="sahis">sağlık, kaza, ölüm vb. (%100)</option>
+              <option value="hayat">birikimli hayat (%50)</option>
+            </select></label>
+          </div>
+          <div class="satir">
+            <label><input type="checkbox" id="tekBirimli"> Tek birimli ASM (yıllık iznin ilk 14 günü tam ödenir)</label>
+            <label id="tek-birim-gun" hidden>Bu yıl kullanılan izin günü <input type="number" id="tekBirimIzinKullanilan" min="0" max="365" step="1" placeholder="0"></label>
+          </div>
+        </details>
+        <details id="ayrinti-birimTipi">
+          <summary>Birim tipi <span id="ozet-birimTipi"></span><em id="kaynak-birimTipi"></em></summary>
+          <select id="birimTipi" aria-label="Birim tipi">
+            <option value="normal">normal</option>
+            <option value="dusuk">zorunlu düşük nüfuslu yer</option>
+            <option value="entegre">entegre sağlık hizmeti sunulan merkez</option>
+            <option value="yeni">yeni açılan birim (ilk 18 ay)</option>
+          </select>
+          <label id="nobet-alani" class="satir" hidden>Tutulmayan nöbet saati <input type="number" id="eksikNobetSaati" min="0" step="1" placeholder="0"></label>
+        </details>
+      </div>
+    </section>
+  </div>
+
+  <!-- ── Sağ: rehber, sonra sonuç ── -->
+  <aside id="panel" aria-label="Hesap paneli">
+    <div id="panel-govde">
+      <div id="hesap-hata" class="hata-kutu" role="alert" hidden></div>
+      <div id="rehber"></div>
+      <div id="sonuc" hidden></div>
+    </div>
+    <div id="panel-alt">
+      <p id="eski-not" hidden>Girdiler değişti. Sonuç eski verilerle hesaplandı.</p>
+      <button id="btn-hesapla" class="ana" disabled>Hesapla</button>
+    </div>
+  </aside>
+</main>
+<script type="module" src="maas.js"></script>
+</body>
+</html>
