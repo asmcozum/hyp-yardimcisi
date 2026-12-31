@@ -662,6 +662,7 @@
         "box-shadow:-2px 0 8px rgba(0,0,0,0.2);transition:background .2s;" +
         "font-family:'Poppins',sans-serif;padding:0;line-height:1}" +
         "#asm-maas-toggle{top:calc(50% + 88px)}" +
+        "#asm-maas-toggle svg{width:19px;height:19px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}" +
         "#asm-davet-toggle:hover,#asm-maas-toggle:hover{filter:brightness(0.8)}";
       document.head.appendChild(ts);
     }
@@ -719,7 +720,7 @@
     const maasBtn = document.createElement('button');
     maasBtn.id = 'asm-maas-toggle';
     maasBtn.title = 'Maaş Simülasyonu';
-    maasBtn.textContent = '💰';
+    maasBtn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8v3H8zM8 14h.01M12 14h.01M16 14h.01M8 17h.01M12 17h.01M16 17h.01"/></svg>'; // hesap makinesi; settings.html'dekiyle aynı
     maasBtn.addEventListener('click', () => {
       try { chrome.runtime.sendMessage({ type: 'MAAS_AC' }); } catch (e) {}
     });

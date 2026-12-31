@@ -1,10 +1,12 @@
 // ============================================================
 // maas.js — Maaş simülasyonu sayfası
 // Bordro PDF'i ve sonuçlar yalnız bu sekmenin belleğinde durur:
-// saklanmaz, ağa gönderilmez. Hesap src/bordro/ motorundadır.
+// saklanmaz, ağa gönderilmez. Yalnız birimin SİNA sayıları saklanır (maasVeri_…, birimNufus; background.js). Hesap src/bordro/ motorundadır.
 // ============================================================
 import * as pdfjs from '../lib/pdf.min.mjs';
 import { bordroPdfOku, bordroDogrula, sonrakiAyGirdisi, motorOlustur, ayEkle, vergiDonemi, kriterAdi, GRUPLAR, resmiParametreler, dilimlerGecerli, sigortaDovizi, SIGORTA_ORANI, PARAMETRELER } from './bordro/index.js';
+import './ortak.js';
+import { ttDurumu, nufusKaydet } from './tt-hesap.js';
 import { kayitliOranlar, oranlariIndir, elleYaz, sigortaKurlari } from './maas-oran.js';
 
 pdfjs.GlobalWorkerOptions.workerSrc = chrome.runtime.getURL('lib/pdf.worker.min.mjs');
@@ -39,20 +41,37 @@ const GELMEYEN_PAYI = [0.01, 0.24];
 let bordro = null;      // ayrıştırılmış önceki bordro (kişisel alanlar silinmiş)
 let donem = null;       // hesaplanacak ay, "YYYY-AA"
 let bordroBirimi = '';  // bordrodaki birim numarası
+let bordroBirimAdi = ''; // bordronun birim satırı; seçili birimle karşılaştırılır
 let birimler = {};      // { birimNo: birim adı }
-let birimSecildi = false; // kullanıcı listeden kendisi seçti; HYP'deki birim artık izlenmez
+let sonucVar = false;   // sağda hesap sonucu duruyor (yoksa boş kutular)
+let hesaplanabilir = false; // ilk üç adım bitti ve vergi oranları yüklendi; adimlariYaz belirler
+
+// Akışın durumu. Bordro ya da birim değişince akisSifirla() ile başa döner.
+let birimBordrodan = false; // kayıtlı birim yok: seçici çıkmaz, birim bordro okununca alınır (birimleriYaz belirler)
+let birimElle = false;      // birimi kullanıcı seçti; HYP'deki aktif birim artık izlenmez
+let birimOnay = false;      // bordro başka birimin, kullanıcı yine de sürdürdü
+let veriGecildi = false;    // 3. adım bir kez tamamlandı; sonraki okumalar öbür adımları yeniden kilitlemez
+let elleDevam = false, hypAtlandi = false; // "Bu değerlerle devam et", "SİNA'daki yapılanlarla devam et"
+const acik = new Set();     // kapanmış ama kullanıcının açtığı adımlar
+function akisSifirla() {
+  birimOnay = veriGecildi = elleDevam = hypAtlandi = false;
+  acik.clear();
+}
 
 const hedefAy = () => { const [yil, a] = donem.split('-').map(Number); return { yil, ay: a - 1 }; };
-const birimNo = (s) => String(s ?? '').match(/(\d+)\s*NOLU/i)?.[1].replace(/^0+/, '') ?? '';
-const noSade = (s) => String(s ?? '').replace(/^0+/, '');
+const { ayAnahtari, noSade } = asmOrtak;
+const birimNo = (s) => noSade(asmOrtak.birimNo(s));
 const kayit = (nesne, no) => Object.entries(nesne ?? {}).find(([k]) => noSade(k) === noSade(no))?.[1];
 const durum = (id, metin, hata = false) => { $(id).textContent = metin; $(id).classList.toggle('hata', hata); };
 const hata = (metin, alan) => Object.assign(new Error(metin), { alan }); // alan: gösterilecek giriş kutusu
+const alanAdi = (g) => g.ariaLabel || g.closest('label')?.firstChild.textContent.trim();
 const oku = (id) => {
   const g = $(id), t = g.value.trim().replace(',', '.');
+  // Yarım yazılmış sayıda ("-", "1e") tarayıcı alanı boş gösterir; boş sayılırsa yanlış hesap çıkar
+  if (g.validity.badInput) throw hata(`"${alanAdi(g)}" alanı sayı olmalı.`, id);
   if (!t) return undefined;
   const n = Number(t);
-  if (!Number.isFinite(n) || n < 0) throw hata(`"${g.ariaLabel || g.closest('label')?.firstChild.textContent.trim()}" alanı sayı olmalı.`, id);
+  if (!Number.isFinite(n) || n < 0) throw hata(`"${alanAdi(g)}" alanı sayı olmalı.`, id);
   return n;
 };
 const dolu = (id) => $(id).value.trim() !== '';
@@ -86,7 +105,7 @@ $('gelmeyenTipi').addEventListener('change', () => {
 
 const gelmeyenKaynak = () => { const b = $('gelmeyenTipi').value === 'onceki'; kaynak('kaynak-gelmeyen', b ? 'bordrodan' : 'elle girildi', b ? 'bordro' : 'elle'); };
 
-// ── Adımlar ve sağ paneldeki rehber ───────────────────────────
+// ── Adımlar ────────────────────────────────────────────────────────────────────────────
 const MUAYENE = ['muayeneSayisi', 'muayeneGunu', 'gunlukHedef'];
 const TIKLAR = ['basvuruVar', 'memnuniyetVar', 'abVar', 'aeVar', 'ppiVar', 'destekVar', 'sendikali'];
 const ISTISNA = ['calismaGunu', 'maasAlacagi', 'giderAlacagi', 'muayeneTaban', 'ttTaban', 'terfiDerece', 'terfiKademe', 'besOrani', 'digerKesinti', 'isGoremezlikOdenegi', 'geziciKm', 'geziciKisi', 'oncekiSigortaIndirimi'];
@@ -94,6 +113,8 @@ const ISTISNA = ['calismaGunu', 'maasAlacagi', 'giderAlacagi', 'muayeneTaban', '
 /** Kapalı alandaysa açar, görünür yere kaydırır. */
 function goster(id) {
   const e = $(id), a = e.closest('details');
+  acik.add(Number(e.closest('.adim').id.slice(5)));
+  adimlariYaz();
   if (a) a.open = true;
   e.scrollIntoView({ block: e.matches('section') ? 'start' : 'center' });
   if (e.matches('input, select')) e.focus({ preventScroll: true });
@@ -115,64 +136,125 @@ function ozetleriYaz() {
   ozet('ozet-birimTipi', '', $('birimTipi').selectedOptions[0].textContent);
 }
 
-/** Soldaki adım işaretlerini ve hesap yapılmadan önce sağda duran rehberi günceller. */
+/** Bordro seçili birime ait değilse 'no' ya da 'yer'; akış durur. Kullanıcı onayladıysa ya da yazıdan anlaşılamıyorsa null. */
+function birimEngeli() {
+  const uyum = asmOrtak.birimUyumu(birimler[$('birim').value], bordroBirimAdi);
+  return !birimOnay && (uyum === 'no' || uyum === 'yer') ? uyum : null;
+}
+
+// ── Hesaplanan ayın SİNA verisi ne durumda? ───────────────────
+// Ayın verisi, sonraki ayın hypAyarlar.sinaKesinGun gününde kesinleşir (ayarlar; öntanımlı 8).
+const bugunMu = (t) => !!t && new Date(t).toDateString() === new Date().toDateString();
+let kesinGun = 8, hedefZamani = null, hypZamani = null, maasKayit = null; // kayitliVeriyiYukle doldurur
+function veriDurumu() {
+  const { yil, ay } = hedefAy(), simdi = new Date(), kesinTarih = new Date(yil, ay + 1, kesinGun);
+  const zamanlar = [hedefZamani, ...SINA_OKUMALARI.map((k) => maasKayit?.[k]?.zaman)];
+  const sonOkuma = zamanlar.every(Boolean) ? Math.min(...zamanlar) : null; // biri eksikse okunmamış sayılır
+  const hazir = sonOkuma >= kesinTarih.getTime();
+  return {
+    kesinTarih, sonOkuma, hazir, kesinlesti: simdi >= kesinTarih, buAy: buAyMi(), baslamadi: new Date(yil, ay, 1) > simdi,
+    sina: hazir || bugunMu(sonOkuma) || elleDevam,
+    hyp: !buAyMi() || hypAtlandi || bugunMu(hypZamani),
+  };
+}
+const gunAdi = (t) => `${t.getDate()} ${AY_ISIM[t.getMonth()]} ${t.getFullYear()}`;
+const okumaYaz = (t) => (bugunMu(t) ? 'bugün ' + new Date(t).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }) : saatYaz(t));
+
+/** 3. adımın içi: hangi tuşun, hangi uyarının çıkacağı hesaplanan aya bağlıdır. */
+function cekimYaz(v) {
+  const elleHazir = $('ozet-kriterler').textContent !== '' && MUAYENE.every(dolu), sira = v.baslamadi || veriGecildi ? null : !v.sina ? 'sina' : !v.hyp ? 'hyp' : null;
+  $('ara-sina').dataset.durum = v.sina ? 'tamam' : 'sirada';
+  $('ara-sina-not').textContent = v.baslamadi ? 'Bu ay daha başlamadı, SİNA\'da verisi yok. Alanları elle doldurabilirsiniz.'
+    : v.sonOkuma ? `son okuma: ${okumaYaz(v.sonOkuma)}` : v.buAy ? '1 / 2' : '';
+  $('btn-hedef').hidden = v.baslamadi;
+  $('btn-hedef').classList.toggle('ikincil', sira !== 'sina');
+  $('btn-elle').hidden = v.sina || !elleHazir;
+  // HYP yalnız içinde bulunulan ayı gösterir; biten ayların tamamı SİNA'dan gelir
+  $('ara-hyp').hidden = !v.buAy;
+  $('ara-hyp').dataset.durum = !v.sina ? 'kilitli' : v.hyp ? 'tamam' : 'sirada';
+  $('ara-hyp-not').textContent = hypZamani ? `son okuma: ${okumaYaz(hypZamani)}` : v.sina ? '2 / 2' : '2 / 2 · SİNA okununca açılır';
+  $('btn-hyp').classList.toggle('ikincil', sira !== 'hyp');
+  $('btn-hyp-atla').hidden = v.hyp;
+  $('kesin-uyari').hidden = v.baslamadi || v.kesinlesti;
+  $('kesin-uyari').textContent = `SİNA verileri ${gunAdi(v.kesinTarih)} tarihinde kesinleştiğinden ötürü hesap hataları oluşabilir. Gerekli alanları kontrol ederek elle değiştirebilirsiniz.`;
+}
+
+function uyusmazlikYaz(engel) {
+  $('uyusmazlik').hidden = !engel;
+  $('dosya-alani').hidden = !!engel;
+  if (!engel) return;
+  const secili = $('birim').value, no = noSade(secili);
+  const yaz2 = (ad) => `${asmOrtak.birimYeri(ad)} ${noSade(asmOrtak.birimNo(ad))} NOLU`.trim();
+  const tus = (metin, sinif, is) => { const t = el('button', { type: 'button', className: sinif }, metin); t.addEventListener('click', is); return t; };
+  $('uyusmazlik').replaceChildren(
+    el('b', {}, 'Bordro, seçili birime ait değil. Akış durduruldu.'),
+    el('dl', {}, el('dt', {}, 'Seçili birim'), el('dd', {}, yaz2(birimler[secili])), el('dt', {}, 'Bordrodaki'), el('dd', {}, yaz2(bordroBirimAdi))),
+    el('div', { className: 'dugmeler' },
+      tus('Başka bordro seç', '', () => $('dosya').click()),
+      engel === 'no' ? tus(`${bordroBirimi} nolu birime geç`, 'ikincil', () => birimSec(Object.keys(birimler).find((k) => noSade(k) === bordroBirimi))) : '',
+      tus(`Birimim değişti, ${no} ile devam et`, 'baglanti', () => { birimOnay = true; degisti(); })));
+}
+
+/** Adımların açık, kapalı ya da kilitli olduğunu ve başlık özetlerini yazar. */
 function adimlariYaz() {
-  const { yil, ay } = bordro ? hedefAy() : {}, hesaplandi = !$('sonuc').hidden;
   if (bordro) ozetleriYaz();
-  const hedefVar = !!bordro && $('ozet-kriterler').textContent !== '', muayeneVar = MUAYENE.every(dolu);
-  const nufusVar = $('kaynak-nufus').dataset.tur !== 'bordro', okundu = muayeneVar && nufusVar;
-  const tahmin = oran ? [oran.vergi.tahmini && `${oran.vergi.yil} vergi dilimleri`, oran.zam.durum === 'tahmin' && `${donemYaz(oran.zam.baslangic)} zammı`].filter(Boolean) : [];
+  const no = $('birim').value, birimVar = no !== '', engel = bordro && birimVar ? birimEngeli() : null;
+  const uygun = !!bordro && birimVar && !engel, v = uygun ? veriDurumu() : null;
+  if (v?.sina && v.hyp) veriGecildi = true;
+  const gecti = uygun && veriGecildi;
+  const tahmin = oran ? oran.vergi.tahmini || oran.zam.durum === 'tahmin' : false;
 
-  const adimlar = [
-    { yer: 'adim-1', ad: 'Önceki ayın bordrosu', tamam: !!bordro,
-      metin: bordro ? `${donemYaz(bordro.donem)} okundu, net ${tl.format(bordro.net)} TL.` : 'Bordro PDF\'ini seçin. Bir sonraki ayın maaşı hesaplanır.' },
-    { yer: 'adim-2', ad: 'Tarama ve izlem sayıları', tamam: hedefVar,
-      metin: hedefVar ? `${$('ozet-kriterler').textContent}, KHT ${$('ozet-kht').textContent}.${buAyMi() && !$('btn-hyp').classList.contains('tamam') ? ' Yapılanların güncel hâli için HYP tuşunu kullanın.' : ''}`
-        : !bordro ? '' : $('birim').value || !Object.keys(birimler).length ? '"Hedefleri Çek (SİNA)" tuşuna basın.' : 'Önce birimi seçin.' },
-    { yer: 'ayrinti-muayene', ad: 'Nüfus, muayene ve izlemler', tamam: okundu,
-      metin: okundu ? `${$('ozet-nufus').textContent}; ${$('ozet-muayene').textContent}.`
-        : !bordro ? '' : muayeneVar ? 'Nüfus geçen ayki bordrodan. SİNA\'dan okuyabilir ya da böyle bırakabilirsiniz.' : 'Aynı SİNA tuşu bunları da okur. İsterseniz muayene alanlarını elle doldurun.' },
-    { yer: 'adim-3', ad: 'Vergi dilimleri ve zam', tamam: !!oran && !!bordro && !tahmin.length, dikkat: !!bordro && tahmin.length > 0,
-      metin: !bordro ? '' : tahmin.length ? `Tahmini: ${tahmin.join(', ')}. Resmî değeri biliyorsanız girin.` : 'Bu ayın oranları kesin; işlem gerekmez.' },
-    { yer: 'adim-4', ad: 'Sizden istenenler', tamam: hesaplandi, son: true,
-      metin: bordro ? 'Sarı alanlar geçen aydan gelir; değişen varsa düzeltin. İzin, rapor, vekâlet ve ek geliri girip Hesapla\'ya basın.' : '' },
-  ];
-  const sirada = adimlar.find((a) => !a.tamam && !a.dikkat && !(a.yer === 'ayrinti-muayene' && muayeneVar));
-  const durumu = (a) => (a.tamam ? 'tamam' : a.dikkat ? 'dikkat' : a === sirada ? 'sirada' : 'bekliyor');
+  const okunamadi = !!bordro && !bordroBirimi; // bordroda birim numarası yok: seçili birimle karşılaştırılamaz
 
-  $('rehber').replaceChildren(
-    el('h2', { className: bordro ? 'ay' : '' }, bordro ? `${AY_ISIM[ay]} ${yil}` : 'Maaşınızı hesaplayın', bordro ? el('small', {}, ' maaşı') : ''),
-    el('p', {}, sirada?.son ? 'Veriler hazır. Son kontrolden sonra hesaplayabilirsiniz.' : 'Soldaki adımları sırayla tamamlayın; sonuç burada açılır.'),
-    el('ol', {}, ...adimlar.map((a) => {
-      const tus = el('button', { type: 'button', disabled: !bordro && a.yer !== 'adim-1' }, a.ad), li = el('li', {}, tus, a.metin ? el('p', {}, a.metin) : '');
-      tus.addEventListener('click', () => goster(a.yer));
-      li.dataset.durum = durumu(a);
-      return li;
-    })));
-
-  const [bir, iki, uc, dort, bes] = adimlar;
-  const sol = { 1: durumu(bir), 2: iki.tamam && uc.tamam ? 'tamam' : [iki, uc].includes(sirada) ? 'sirada' : 'bekliyor', 3: durumu(dort), 4: durumu(bes) };
-  for (const [n, x] of Object.entries(sol)) $('adim-' + n).dataset.durum = !bordro && n !== '1' ? 'kilitli' : x;
-  $('btn-hedef').classList.toggle('tamam', iki.tamam && uc.tamam);
-  $('btn-hyp').hidden = !bordro || !buAyMi(); // HYP yalnız içinde bulunulan ayı gösterir; biten ayların tamamı SİNA'dan gelir
-  $('btn-hesapla').disabled = !bordro;
+  const adimlar = {
+    1: { tamam: birimVar || birimBordrodan, dikkat: okunamadi && !birimVar, kapanir: true, ozet: birimVar ? [el('b', {}, `${noSade(no)} nolu birim`), ' ', asmOrtak.birimYeri(birimler[no])] : birimBordrodan ? [okunamadi ? 'bordroda okunamadı' : 'bordrodan alınacak'] : [] },
+    2: { acilir: birimVar || birimBordrodan, tamam: uygun, dikkat: !!engel, kapanir: true, ozet: bordro ? [el('b', {}, donemYaz(bordro.donem)), engel ? '' : ' okundu', okunamadi && birimVar ? ` · birimi okunamadı, ${noSade(no)} nolu birim varsayıldı` : ''] : [] },
+    3: { acilir: uygun, tamam: gecti, kapanir: !!v?.hazir, ozet: v?.hazir ? [el('i', {}, 'Veriler hazır, sonraki adıma geçildi.')] : uygun ? [el('b', {}, donemYaz(donem))] : [] },
+    4: { acilir: gecti, tamam: gecti && !!oran && !tahmin, dikkat: gecti && tahmin, kapanir: gecti && !!oran && !tahmin,
+      ozet: gecti && oran ? [el('b', {}, String(oran.vergi.yil)), ' dilimleri', oran.zam.toplam == null ? '' : ` · %${tam(oran.zam.toplam)} zam`] : [] },
+    5: { acilir: gecti, tamam: gecti && sonucVar, ozet: gecti ? ['Sarı alanlar geçen aydan; değişen varsa düzeltin'] : [] },
+  };
+  const secenekVar = Object.keys(birimler).length > 1; // tek birimde ya da birim yokken seçici açılmaz
+  if (!secenekVar) acik.delete(1);
+  for (const [n, a] of Object.entries(adimlar)) {
+    const kilitli = n !== '1' && !a.acilir, kapanabilir = !!(a.tamam && a.kapanir), kapali = kapanabilir && !acik.has(Number(n));
+    $('adim-' + n).dataset.durum = kilitli ? 'kilitli' : a.dikkat ? 'dikkat' : a.tamam ? 'tamam' : 'sirada';
+    $('adim-' + n).classList.toggle('kapali', kapali);
+    $('ozet-adim-' + n).replaceChildren(...a.ozet);
+    if ($('ac-' + n)) {
+      $('ac-' + n).hidden = kilitli || !kapanabilir || (n === '1' && !secenekVar);
+      $('ac-' + n).textContent = !kapali ? 'Kapat' : n < 3 ? 'Değiştir' : 'Ayrıntı';
+    }
+  }
+  if (v) cekimYaz(v);
+  uyusmazlikYaz(engel);
+  hesaplanabilir = gecti && !!oran;
+  if (!sonucVar) bosSonuc(!bordro ? 'Önce bordro PDF\'ini seçin' : !birimVar ? 'Birim bekleniyor'
+    : engel ? 'Birim eşleşmesi bekleniyor' : [`${donemYaz(bordro.donem)} neti: `, el('b', {}, tl.format(bordro.net) + ' TL')], gecti ? 'hesap bekleniyor' : 'veri bekleniyor');
 }
+for (const n of [1, 2, 3, 4]) $('ac-' + n).addEventListener('click', () => { acik.has(n) ? acik.delete(n) : acik.add(n); adimlariYaz(); });
 
-/** Eski sonucu kaldırır, rehbere döner. */
+/** Eski sonucu kaldırır; sağdaki kutular boş hâline döner. */
 function sonucSil() {
-  $('sonuc').hidden = $('hesap-hata').hidden = $('eski-not').hidden = true;
-  $('rehber').hidden = false;
-  $('btn-hesapla').textContent = 'Hesapla';
+  clearTimeout(hesapSayaci);
+  sonucVar = false;
+  sonNet = oncekiNet = null;
+  $('hesap-hata').hidden = $('serit').hidden = true;
   kazancYaz();
 }
-/** Girdi değişti: sonuç durur ama eski olduğu belirtilir. */
-function sonucEskit() {
-  $('hesap-hata').hidden = true;
-  kazancYaz();
-  if ($('sonuc').hidden) return;
-  $('sonuc').classList.add('eski');
-  $('eski-not').hidden = false;
-  $('btn-hesapla').textContent = 'Yeniden hesapla';
+
+/** Bir girdi değişti: adımları yeniler, yazma durunca hesaplar. Hesabı etkileyen her yer bunu çağırır. */
+let hesapSayaci;
+// "Son değişiklik": aynı alan yazıldıkça ölçü noktası değişmez, başka alana geçince son net yeni ölçü olur.
+// `alan` yalnız kullanıcının değiştirdiği alandır; kur, resmî oran, SİNA ve HYP okuması gibi kendiliğinden yenilemede etiket çıkmaz.
+let sonNet = null, oncekiNet = null, sonAlan = null;
+function degisti(alan = null) {
+  if (!alan) oncekiNet = null;
+  else if (alan !== sonAlan || oncekiNet === null) oncekiNet = sonNet;
+  sonAlan = alan;
+  adimlariYaz();
+  clearTimeout(hesapSayaci);
+  if (hesaplanabilir) hesapSayaci = setTimeout(hesapla, sonucVar ? 300 : 0);
 }
 
 $('adimlar').addEventListener('input', ({ target: g }) => {
@@ -184,34 +266,32 @@ $('adimlar').addEventListener('input', ({ target: g }) => {
   if (alan === 'ayrinti-kriterler') { kaynak('kaynak-kriterler', 'elle düzeltildi', 'elle'); khtYaz(); }
   if (alan === 'ayrinti-muayene') MUAYENE.every(dolu) ? kaynak('kaynak-muayene', 'elle girildi', 'elle') : kaynak('kaynak-muayene', 'eksik', 'dikkat');
   if (alan === 'ayrinti-izlem') { izlemSina = null; kaynak('kaynak-izlem', 'elle girildi', 'elle'); }
-  sonucEskit();
-  adimlariYaz();
+  degisti(g.id);
 });
 
-// ── 1. Bordro ─────────────────────────────────────────────────
+// ── 2. Bordro ─────────────────────────────────────────────────
 $('dosya').addEventListener('change', async () => {
   const dosya = $('dosya').files[0];
   if (!dosya) return;
   bordro = donem = oran = sigortaKur = null;
+  bordroBirimi = bordroBirimAdi = '';
+  akisSifirla();
   $('gvi').value = '';
   sonucSil();
   adimlariYaz();
   $('dosya-adi').textContent = dosya.name;
-  $('dosya-ipucu').textContent = 'başka bordro için tıklayın veya sürükleyin';
-  $('dosya-alani').classList.add('dolu');
   durum('bordro-durum', 'Okunuyor...');
+  $('dosya').value = ''; // aynı dosya yeniden seçilebilsin
   try {
     // "kisisel" yalnız birim satırını almak için; ad ve T.C. hemen atılır
     const b = await bordroPdfOku(pdfjs, await dosya.arrayBuffer(), { kisisel: true });
-    bordroBirimi = birimNo(b.kisisel?.birim);
+    bordroBirimAdi = b.kisisel?.birim ?? '';
+    bordroBirimi = birimNo(bordroBirimAdi);
     delete b.kisisel;
     bordro = b;
     donem = ayEkle(b.donem, 1);
     formuDoldur();
-    const { yil, ay } = hedefAy();
-    durum('bordro-durum', '', !b.guvenilir);
-    $('bordro-durum').append(el('span', {}, el('b', {}, donemYaz(b.donem)), ' bordrosu okundu;'), ' ', el('strong', {}, el('b', {}, `${AY_ISIM[ay]} ${yil}`), ' hesaplanacak.'),
-      b.guvenilir ? '' : ' Bordronun iç toplamları tutmadı, alanları kontrol edin.');
+    if (!b.guvenilir) acik.add(2);
     sigortaKurOku(); // beklenmez
     await kayitliVeriyiYukle();
     await oranYaz();
@@ -223,29 +303,20 @@ $('dosya').addEventListener('change', async () => {
   }
 });
 
+// Birim sonradan HYP'den ya da SİNA'dan gelebilir; uyarı her kayıt okumasında yeniden yazılır.
+function bordroUyarisiYaz() {
+  durum('bordro-durum', [
+    bordro.guvenilir ? '' : 'Bordronun iç toplamları tutmadı; aşağıdaki alanları kontrol edin.',
+    $('birim').value ? '' : 'Bordroda birim adı okunamadı. Birimin alınabilmesi için HYP\'yi açın ya da SİNA panelinden hedefleri çekin.',
+  ].filter(Boolean).join(' '), true);
+}
+
 function formuDoldur() {
   const { girdi, kaynak: nereden } = sonrakiAyGirdisi(bordro);
-  const { yil, ay } = hedefAy();
-  $('donem').textContent = `${AY_ISIM[ay]} ${yil}`;
   sonucSil();
   for (const k of TIKLAR) tikle(k, !!girdi[k], 'bordro');
   for (const id of AYLIK_ALANLAR) yaz(id, ''); // önceki hesabın izin, vekâlet, iade gibi girişleri yeni aya taşınmasın
-
-  const g = bordro.hastaGruplari || {};
-  const toplam = (k) => (g[k]?.gelen ?? 0) + (g[k]?.gelmeyen ?? 0);
-  for (const k of Object.keys(SINA_NUFUS)) {
-    if (k !== 'diger') yaz('n-' + k, toplam(k), 'bordro');
-  }
-  yaz('n-diger', GRUPLAR.filter((k) => /^yas(?!65)/.test(k)).reduce((t, k) => t + toplam(k), 0), 'bordro');
-  for (const k of GRUPLAR) yaz('g-' + k, g[k]?.gelmeyen ?? 0, 'bordro');
-  kaynak('kaynak-nufus', 'geçen ayki bordrodan', 'bordro');
-  gelmeyenKaynak();
-
-  for (const id of MUAYENE) yaz(id, '');
-  kaynak('kaynak-muayene', 'eksik', 'dikkat');
-  izlemSina = null; // p- alanları yukarıda boşaltıldı
-  kaynak('kaynak-izlem', 'okunmadı, %100 sayılır', 'dikkat');
-  memnuniyetYaz(null, 'bordro');
+  birimAlanlariniSil();
   // Her ay yinelenen kalemler geçen aydan gelir
   yaz('engellilikDerecesi', girdi.engellilikDerecesi);
   isaretle($('engellilikDerecesi'), girdi.engellilikDerecesi && 'bordro');
@@ -261,6 +332,29 @@ function formuDoldur() {
   sigortaElle = false;
   sigortaYaz();
   durum('sina-durum', '');
+}
+
+/** Birime bağlı alanlar: nüfus geçen ayın bordrosuna döner, SİNA'dan gelenler boşalır. İzin, vekâlet gibi girişlere dokunmaz. */
+function birimAlanlariniSil() {
+  yazilanKayit = yazilanKriter = '';
+  hedefZamani = hypZamani = maasKayit = null; // eski birimin okuma zamanı yeni birimin adımını geçirmesin
+  const g = bordro.hastaGruplari || {};
+  const toplam = (k) => (g[k]?.gelen ?? 0) + (g[k]?.gelmeyen ?? 0);
+  for (const k of Object.keys(SINA_NUFUS)) {
+    if (k !== 'diger') yaz('n-' + k, toplam(k), 'bordro');
+  }
+  yaz('n-diger', GRUPLAR.filter((k) => /^yas(?!65)/.test(k)).reduce((t, k) => t + toplam(k), 0), 'bordro');
+  for (const k of GRUPLAR) yaz('g-' + k, g[k]?.gelmeyen ?? 0, 'bordro');
+  kaynak('kaynak-nufus', 'geçen ayki bordrodan', 'bordro');
+  gelmeyenKaynak();
+
+  for (const id of MUAYENE) yaz(id, '');
+  kaynak('kaynak-muayene', 'eksik', 'dikkat');
+  izlemSina = null;
+  for (const k of PERFORMANS) yaz('p-' + k, '');
+  kaynak('kaynak-izlem', 'okunmadı, %100 sayılır', 'dikkat');
+  $('memnuniyetVar').checked = bordro.memnuniyet > 0;
+  memnuniyetYaz(null, 'bordro');
 }
 
 // ── Özel sigorta ──────────────────────────────────────────────
@@ -294,13 +388,13 @@ function sigortaYaz() {
   durum('sigorta-not', metin, kurSorunu && metin !== '');
 }
 
-/** Primin azalttığı gelir vergisi. Yılın önceki gelirine bağlı olduğundan prim varsa ancak Hesapla'dan sonra bellidir. */
+/** Primin azalttığı gelir vergisi. Yılın önceki gelirine bağlı olduğundan prim varsa ancak hesaptan sonra bellidir. */
 function kazancYaz(tutar = Number($('sigortaTl').value) > 0 ? null : 0) {
   $('sigorta-kazanc').value = bordro && tutar !== null ? `${tl.format(tutar)} TL` : '';
 }
 
 /**
- * Bordrodaki G.V.İ (gelir vergisi istisnası). Hesapla'dan önce ayın tam istisnası yazar;
+ * Bordrodaki G.V.İ (gelir vergisi istisnası). Hesaptan önce ayın tam istisnası yazar;
  * `hesaplanan`: motorun sonucu, vekâlet ücretinin kullandığı kısım düşülmüştür.
  */
 function gviYaz(hesaplanan = motorOlustur({ parametreler: oran.parametreler }).gviStandart(donem)) {
@@ -319,7 +413,7 @@ async function sigortaKurOku() {
   const eski = $('sigortaTl').value;
   sigortaKur = k;
   sigortaYaz();
-  if ($('sigortaTl').value !== eski) sonucEskit();
+  if ($('sigortaTl').value !== eski) degisti();
 }
 $('sigortaTl').addEventListener('input', () => { sigortaElle = true; sigortaYaz(); });
 $('dovizli').addEventListener('change', () => {
@@ -329,34 +423,59 @@ $('dovizli').addEventListener('change', () => {
 });
 $('sigortaTuru').addEventListener('change', sigortaYaz);
 
-// ── 2. HYP panelinin hafızası: hedef, yapılan, otizm ──────────
+// ── 1 ve 3. Birim, kayıtlı hedefler ve yapılanlar ──────────
 const buAyMi = () => { const { yil, ay } = hedefAy(), s = new Date(); return s.getMonth() === ay && s.getFullYear() === yil; };
 
-async function kayitliVeriyiYukle() {
-  const { yil, ay } = hedefAy();
-  const ek = `${yil}_${String(ay + 1).padStart(2, '0')}`;
-  const hepsi = await chrome.storage.local.get(null);
-  if (!donem) return; // bu arada başka bordro seçildi
-  const veri = hepsi['sinaVeri_' + ek];
-
-  // Birimler: HYP'nin kurum seçicisi + bu ayın SİNA hedeflerindeki birimler
-  const hyp = hepsi.hypBirim ?? {};
+// Birimler: HYP'nin kurum seçicisi, bütün ayların SİNA hedefleri ve bordro. Yer adı yazan kaynak öne geçer.
+// Seçili birim: kullanıcının seçtiği; yoksa HYP'de aktif olan; o da bilinmiyorsa ilki. Bordro yüklendikten sonra HYP'deki değişiklik seçimi oynatmaz.
+function birimleriYaz(hepsi, istenen = birimElle || bordro ? $('birim').value : '') {
+  const aylar = Object.keys(hepsi).filter((k) => k.startsWith('sinaVeri_')).sort().reverse().map((k) => hepsi[k]);
   birimler = {};
-  for (const liste of [hyp.liste, veri?.birimAdlari, veri?.birimMap])
-    for (const [no, ad] of Object.entries(liste ?? {}))
-      if (kayit(birimler, no) === undefined) birimler[no] = typeof ad === 'string' ? ad : `${no} nolu birim`;
+  const ekle = (no, ad) => {
+    const var_ = Object.keys(birimler).find((k) => noSade(k) === noSade(no));
+    if (var_ === undefined) birimler[no] = ad;
+    else if (!asmOrtak.birimYeri(birimler[var_]) && asmOrtak.birimYeri(ad)) birimler[var_] = ad;
+  };
+  for (const liste of [hepsi.hypBirim?.liste, ...aylar.flatMap((v) => [v?.birimAdlari, v?.birimMap])])
+    for (const [no, ad] of Object.entries(liste ?? {})) if (noSade(no)) ekle(no, typeof ad === 'string' ? ad : `${no} nolu birim`);
+  if (bordroBirimi) ekle(bordroBirimi, `${asmOrtak.birimYeri(bordroBirimAdi)} ${bordroBirimi} NOLU`.trim());
+  $('birim').replaceChildren(...Object.entries(birimler).map(([no, ad]) => el('option', { value: no }, ad)));
+  const bul = (x) => Object.keys(birimler).find((k) => noSade(k) === noSade(x));
+  $('birim').value = bul(istenen) ?? bul(hepsi.hypBirim?.aktif) ?? Object.keys(birimler)[0] ?? '';
+  birimBordrodan = !$('birim').value;
+}
 
-  const bul = (no) => no && Object.keys(birimler).find((k) => noSade(k) === noSade(no));
-  const secili = (birimSecildi && bul($('birim').value)) || bul(hyp.aktif) || bul(bordroBirimi) || '';
-  $('birim').replaceChildren(el('option', { value: '' }, 'Birim seçin'),
-    ...Object.entries(birimler).map(([no, ad]) => el('option', { value: no }, ad)));
-  const degisti = $('birim').dataset.son && $('birim').dataset.son !== secili;
-  $('birim').value = $('birim').dataset.son = secili;
-  if (degisti) formuDoldur(); // önceki birimin muayene ve nüfusu kalmasın
+async function birimSec(no) {
+  birimElle = true;
+  akisSifirla();
+  if (!bordro) { $('birim').value = no; adimlariYaz(); return; }
+  sonucSil();
+  birimAlanlariniSil(); // önceki birimin nüfusu ve muayenesi kalmasın
+  await kayitliVeriyiYukle(no);
+}
 
-  sonucSil(); // eski veriyle hesaplanmış sonuç ekranda kalmasın
-  kriterleriYaz(veri, hepsi['otizmVeri_' + ek], hepsi);
-  adimlariYaz();
+let yazilanKriter = ''; // forma son yazılan hedef ve yapılanlar; aynı nedenle
+let yazilanKayit = ''; // forma son yazılan SİNA kaydı; aynı kayıt elle düzeltilen alanların üzerine yeniden yazılmaz
+async function kayitliVeriyiYukle(istenenBirim) {
+  const hepsi = await chrome.storage.local.get(null);
+  kesinGun = hepsi.hypAyarlar?.sinaKesinGun ?? 8;
+  const onceki = $('birim').value;
+  birimleriYaz(hepsi, istenenBirim);
+  if (bordro) bordroUyarisiYaz();
+  if (bordro && onceki && istenenBirim === undefined && noSade($('birim').value) !== noSade(onceki)) { // seçili birimin kaydı silindi
+    akisSifirla();
+    sonucSil();
+    birimAlanlariniSil();
+  }
+  if (!donem) { adimlariYaz(); return; }
+  const { yil, ay } = hedefAy(), ek = ayAnahtari(ay, yil, '_');
+
+  kriterleriYaz(hepsi['sinaVeri_' + ek], hepsi['otizmVeri_' + ek], hepsi);
+  maasKayit = hepsi['maasVeri_' + ek]?.[noSade($('birim').value)] ?? null;
+  const simdiki = JSON.stringify(maasKayit);
+  if (maasKayit && simdiki !== yazilanKayit) sinaAlanlariniYaz(Object.fromEntries(Object.entries(maasKayit).map(([k, x]) => [k, x.veri])));
+  yazilanKayit = simdiki;
+  degisti();
 }
 
 const saatYaz = (t) => new Date(t).toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -369,21 +488,20 @@ function gecerliKriterler() {
 }
 
 function kriterleriYaz(veri, otizm, hepsi) {
+  const birim = $('birim').value, simdiki = JSON.stringify([donem, birim, veri, otizm, kayit(hepsi.hypCache, birim), kayit(hepsi.hypCacheZaman, birim)]);
+  if (simdiki === yazilanKriter) return;
+  yazilanKriter = simdiki;
   const gecerli = gecerliKriterler(), otizmVar = gecerli.has('otizm');
   for (const k of Object.keys(KRITER_ADI)) $('r-' + k).hidden = !gecerli.has(k);
   for (const k of Object.keys(KRITER_ADI))
     for (const alan of ['gereken', 'yapilan', 'devir']) yaz(`k-${k}-${alan}`, '');
   khtYaz();
   kaynak('kaynak-kriterler', 'eksik', 'dikkat');
-  $('btn-hyp').classList.remove('tamam');
+  hedefZamani = hypZamani = null;
 
   const no = $('birim').value;
   const hedefler = no && kayit(veri?.birimMap, no);
-  if (!hedefler) {
-    durum('kayit-durum', no ? 'Bu ay ve birim için kayıtlı hedef yok: "Hedefleri Çek (SİNA)" tuşuna basın.'
-      : Object.keys(birimler).length ? 'Birim seçin.' : 'Kayıtlı veri yok: "Hedefleri Çek (SİNA)" tuşuna basın.', true);
-    return;
-  }
+  if (!hedefler) { durum('kayit-durum', ''); return; }
 
   // Yapılan sayısı HYP paneliyle aynı kuralla: bu ay ve HYP'de varsa HYP, yoksa SİNA
   const zaman = kayit(hepsi.hypCacheZaman, no);
@@ -406,7 +524,8 @@ function kriterleriYaz(veri, otizm, hepsi) {
 
   const hypVar = Object.keys(hypYapilan).length > 0, otizmEksik = otizmVar && !o;
   kaynak('kaynak-kriterler', otizmEksik ? 'otizm eksik' : hypVar ? 'SİNA + HYP' : 'SİNA', otizmEksik ? 'dikkat' : 'sina');
-  $('btn-hyp').classList.toggle('tamam', hypVar);
+  hedefZamani = otizmEksik ? null : veri.kayitZamani ?? null;
+  hypZamani = hypVar && zaman ? new Date(zaman).getTime() : null;
   durum('kayit-durum', `Hedefler: SİNA (${veri.kayitZamani ? saatYaz(veri.kayitZamani) : 'kayıtlı'}) · Yapılanlar: ` +
     (hypVar ? `HYP (${zaman ? saatYaz(zaman) : 'tarihi bilinmiyor'}), kanser${otizmVar ? ' ve otizm' : ''} SİNA` : 'SİNA') +
     (otizmEksik ? ' · Otizm verisi yok: hedefleri yeniden çekin ya da elle girin' : ''), otizmEksik);
@@ -469,20 +588,19 @@ function memnuniyetYaz(m, tur) {
 }
 $('memnuniyetVar').addEventListener('change', () => memnuniyetYaz(null, 'elle')); // elle değişti: artık SİNA verisi değil
 
-$('birim').addEventListener('change', async () => {
-  birimSecildi = true;
-  await kayitliVeriyiYukle();
-});
+$('birim').addEventListener('change', () => birimSec($('birim').value));
+$('btn-elle').addEventListener('click', () => { elleDevam = true; degisti(); });
+$('btn-hyp-atla').addEventListener('click', () => { hypAtlandi = true; degisti(); });
 
 $('btn-hedef').addEventListener('click', () => {
   const { yil, ay } = hedefAy();
   sinaIstek = { istek: crypto.randomUUID(), donem };
   durum('sina-durum', 'SİNA sekmesinde veriler okunuyor, bir iki dakika sürebilir; eksiksiz biterse bu sekmeye dönülür.');
-  chrome.runtime.sendMessage({ type: 'SINA_HEDEF_CEK', ay, yil, maas: { birimNo: $('birim').value || bordroBirimi, istek: sinaIstek.istek } });
+  chrome.runtime.sendMessage({ type: 'SINA_HEDEF_CEK', ay, yil, maas: { birimNo: $('birim').value, istek: sinaIstek.istek } });
 });
 
 $('btn-hyp').addEventListener('click', async () => {
-  durum('sina-durum', 'HYP sekmesinde işaretlenen Yenile tuşuna basın; bitince bu sekmeye dönülür.');
+  durum('sina-durum', 'HYP sekmesinde işaretlenen "HYP verisi güncelle" tuşuna basın; bitince bu sekmeye dönülür.');
   const y = await chrome.runtime.sendMessage({ type: 'HYP_GUNCELLE_ISTE', birimNo: $('birim').value });
   if (y?.ok) return;
   durum('sina-durum', y?.neden === 'betik'
@@ -490,16 +608,17 @@ $('btn-hyp').addEventListener('click', async () => {
 });
 
 chrome.storage.onChanged.addListener((degisen, alan) => {
-  if (alan !== 'local' || !donem) return;
+  if (alan !== 'local') return;
   const k = Object.keys(degisen);
-  if (!k.some((a) => /^(sinaVeri|otizmVeri)_|^hyp(Cache|CacheZaman|Birim)$/.test(a))) return;
-  if (k.some((a) => a.startsWith('hypCache'))) durum('sina-durum', 'HYP yapılanları güncellendi.');
-  if (k.some((a) => a.startsWith('sinaVeri_'))) durum('sina-durum', sinaIstek && !sinaIstek.bitti ? 'Hedefler okundu; SİNA sekmesinde diğer veriler okunuyor.' : 'SİNA hedefleri güncellendi.');
+  if (!k.some((a) => /^(sina|otizm|maas)Veri_|^hyp(Cache|CacheZaman|Birim)$/.test(a))) return;
+  if (donem && k.some((a) => a.startsWith('hypCache'))) durum('sina-durum', 'HYP yapılanları güncellendi.');
+  if (donem && k.some((a) => a.startsWith('sinaVeri_'))) durum('sina-durum', sinaIstek && !sinaIstek.bitti ? 'Hedefler okundu; SİNA sekmesinde diğer veriler okunuyor.' : 'SİNA hedefleri güncellendi.');
   kayitliVeriyiYukle();
 });
 
 // ── Nüfus, muayene, memnuniyet, aşı ve izlemler ───────────────
 // SİNA sekmesi hedeflerden sonra bu ekranları da okuyup sonucu buraya yollar (sina-content.js → maasVerisiOku).
+const SINA_OKUMALARI = ['nufus', 'muayene', 'memnuniyet', 'asi', 'izlem']; // saklanan kaydın bölümleri
 let sinaIstek = null; // { istek, donem, bitti }: yalnız son basışın yanıtı kullanılır (SİNA panelindeki Tekrar Dene de bu isteği yanıtlar)
 let izlemSina = null; // okunan sayılar; bir alan elle değişince null
 
@@ -522,36 +641,39 @@ chrome.runtime.onMessage.addListener((msg) => {
   sinaSonucYaz(msg).catch((e) => durum('sina-durum', e.message, true));
 });
 
+/** Okunan ekranları alanlara yazar; okunamayanın alanına dokunmaz. */
+function sinaAlanlariniYaz(y) {
+  if (y.nufus) {
+    for (const k of Object.keys(SINA_NUFUS)) yaz('n-' + k, y.nufus[k], 'sina');
+    kaynak('kaynak-nufus', 'SİNA', 'sina');
+  }
+  if (y.muayene) {
+    for (const k of MUAYENE) yaz(k, y.muayene[k], 'sina');
+    kaynak('kaynak-muayene', 'SİNA', 'sina');
+  }
+  if (y.memnuniyet) memnuniyetYaz(y.memnuniyet, 'sina');
+  if (y.asi || y.izlem) izlemYaz(y.izlem, y.asi);
+}
+
 async function sinaSonucYaz({ birimNo: no, sonuc: y, hedefYok }) {
-  await kayitliVeriyiYukle(); // hedefler yeni kaydedildi: birim listesi ve seçimi güncellensin
+  await kayitliVeriyiYukle(); // hedefler yeni kaydedildi
   if (noSade($('birim').value) !== noSade(no)) {
     durum('sina-durum', `SİNA ${no} nolu birimi okudu, seçili birim farklı. Tuşa yeniden basın.`, true);
     return;
   }
   const okunamayan = [], kayitYok = hedefYok ? ['hedefler'] : [];
   const alinamadi = (okuma, ad) => (y.kayitYok?.includes(okuma) ? kayitYok : okunamayan).push(ad);
-  if (y.nufus) {
-    for (const k of Object.keys(SINA_NUFUS)) yaz('n-' + k, y.nufus[k], 'sina');
-    kaynak('kaynak-nufus', 'SİNA', 'sina');
-  } else alinamadi('nufus', 'nüfus');
-  if (y.muayene) {
-    for (const k of MUAYENE) yaz(k, y.muayene[k], 'sina');
-    kaynak('kaynak-muayene', 'SİNA', 'sina');
-  } else alinamadi('muayene', 'muayene');
-  if (y.memnuniyet) memnuniyetYaz(y.memnuniyet, 'sina');
-  else alinamadi('memnuniyet', 'memnuniyet');
-  if (!y.asi) alinamadi('asi', 'aşı');
+  for (const [k, ad] of [['nufus', 'nüfus'], ['muayene', 'muayene'], ['memnuniyet', 'memnuniyet'], ['asi', 'aşı']]) if (!y[k]) alinamadi(k, ad);
   for (const k of ['gebe', 'lohusa', 'bebekCocuk']) if (!y.izlem?.[k]) alinamadi('izlem', IZLEM_ADI[k].toLocaleLowerCase('tr'));
-  if (y.asi || y.izlem) izlemYaz(y.izlem, y.asi);
-  sonucSil();
-  adimlariYaz();
+  sinaAlanlariniYaz(y);
+  degisti();
   durum('sina-durum', [!okunamayan.length && 'SİNA verileri okundu.',
     okunamayan.length && `Okunamadı: ${okunamayan.join(', ')}. Tuşa yeniden basın ya da elle girin.`,
     kayitYok.length && `SİNA'da kayıt yok: ${kayitYok.join(', ')}. Yayımlanana kadar elle girebilirsiniz.`].filter(Boolean).join(' '),
     okunamayan.length > 0);
 }
 
-// ── 3. Vergi dilimleri ve zam ─────────────────────────────────
+// ── 4. Vergi dilimleri ve zam ─────────────────────────────────
 // Kesin veya resmî değer kilitlidir; bulunamazsa uyarı çıkar ve alanlar elle girişe açılır.
 let oran = null; // resmiParametreler sonucu: { parametreler, vergi, zam }
 const DURUM_ADI = { kesin: 'kesin', resmi: 'resmî kaynaktan', elle: 'elle girildi', tahmin: 'tahmin' };
@@ -567,7 +689,7 @@ const donemYaz = (d) => `${AY_ISIM[Number(d.slice(5)) - 1]} ${d.slice(0, 4)}`;
 const not = (id, metin, uyari) => { $(id).hidden = !metin; $(id).textContent = metin; $(id).className = uyari ? 'uyari' : 'bilgi'; };
 const oranTuru = (d) => (d === 'elle' ? 'elle' : d === 'tahmin' ? 'dikkat' : 'resmi');
 
-async function oranYaz() {
+async function oranYaz(alan) { // alan: kullanıcının değiştirdiği kutu
   const { veri, elle } = await kayitliOranlar();
   if (!donem) return;
   const eski = oran && JSON.stringify(oran);
@@ -609,8 +731,8 @@ async function oranYaz() {
     zamAcik && eksik.length > 0 && `Enflasyona ${eksik.map((a) => donemYaz(a)).join(', ')} dahil değil${neden('tufe') ? ` (TCMB ${neden('tufe')})` : ' (henüz açıklanmadı)'}.`,
     zamAcik && !eksik.length && neden('katsayi') && `Resmî aylık katsayı alınamadı: ÇSGB ${neden('katsayi')}.`,
   ].filter(Boolean).join(' '), true);
-  if (eski !== JSON.stringify(oran)) { gviYaz(); sonucEskit(); }
-  adimlariYaz();
+  if (eski !== JSON.stringify(oran)) { gviYaz(); degisti(alan); }
+  else adimlariYaz();
 }
 
 async function oranGuncelle(zorla = false) {
@@ -636,23 +758,23 @@ async function oranGuncelle(zorla = false) {
 }
 $('btn-oran').addEventListener('click', () => oranGuncelle(true));
 
-const vergiYaz = async (degisen) => {
+const vergiYaz = async (degisen, alan) => {
   const { elle } = await kayitliOranlar();
   await elleYaz('vergi', oran.vergi.yil, { ...elle.vergi[oran.vergi.yil], ...degisen });
-  await oranYaz();
+  await oranYaz(alan);
 };
-const vergiElle = async () => {
+const vergiElle = async ({ target }) => {
   try {
     const dilimler = [];
     for (let i = 0; i < DILIM_SAYISI; i++) dilimler.push([i < DILIM_SAYISI - 1 ? oku('v-ust-' + i) : null, (oku('v-oran-' + i) ?? 0) / 100]);
     if (!dilimlerGecerli(dilimler)) throw new Error('Dilim sınırları ve oranları küçükten büyüğe artmalı; bu haliyle kaydedilmedi.');
-    await vergiYaz({ dilimler });
+    await vergiYaz({ dilimler }, target.id);
     durum('oran-durum', 'Elle girilen dilimler kaydedildi.');
   } catch (e) { durum('oran-durum', e.message, true); }
 };
 $('dilimler').addEventListener('change', vergiElle);
 $('v-asgari').addEventListener('change', async () => { // dilimler tahmin olarak kalır
-  try { await vergiYaz({ asgariBrut: oku('v-asgari') }); } catch (e) { durum('oran-durum', e.message, true); }
+  try { await vergiYaz({ asgariBrut: oku('v-asgari') }, 'v-asgari'); } catch (e) { durum('oran-durum', e.message, true); }
 });
 for (const k of ['sozlesme', 'enflasyon', 'seyyanen', 'toplam']) $('z-' + k).addEventListener('change', async () => {
   try {
@@ -660,14 +782,14 @@ for (const k of ['sozlesme', 'enflasyon', 'seyyanen', 'toplam']) $('z-' + k).add
     if (kayitli[k] === undefined) delete kayitli[k];
     if (k !== 'toplam' && k !== 'seyyanen') delete kayitli.toplam; // toplam yeniden hesaplansın
     await elleYaz('zam', d, Object.keys(kayitli).length ? kayitli : null);
-    await oranYaz();
+    await oranYaz('z-' + k);
     durum('oran-durum', 'Elle girilen zam kaydedildi.');
   } catch (e) { durum('oran-durum', e.message, true); }
 });
-$('btn-vergi-sil').addEventListener('click', async () => { await elleYaz('vergi', oran.vergi.yil, null); await oranYaz(); });
-$('btn-zam-sil').addEventListener('click', async () => { await elleYaz('zam', oran.zam.baslangic, null); await oranYaz(); });
+$('btn-vergi-sil').addEventListener('click', async () => { await elleYaz('vergi', oran.vergi.yil, null); await oranYaz('btn-vergi-sil'); });
+$('btn-zam-sil').addEventListener('click', async () => { await elleYaz('zam', oran.zam.baslangic, null); await oranYaz('btn-zam-sil'); });
 
-// ── 4-5. Hesap ve döküm ───────────────────────────────────────
+// ── 5. Hesap ve döküm ───────────────────────────────────────
 const tl = new Intl.NumberFormat('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const DOKUM = [
   ['Gelirler'],
@@ -715,7 +837,7 @@ function girdiHazirla() {
 
   const muayeneSayisi = oku('muayeneSayisi'), muayeneGunu = oku('muayeneGunu'), gunlukHedef = oku('gunlukHedef'), enAz = muayeneEnAz();
   if (muayeneSayisi === undefined || muayeneGunu === undefined || gunlukHedef === undefined)
-    throw hata('Muayene sayısı, günü ve günlük hedef gerekli.', MUAYENE.find((id) => !dolu(id)));
+    throw hata('Muayene sayısı, günü ve günlük hedefi doldurun.', MUAYENE.find((id) => !dolu(id)));
 
   const girdi = { ...sonraki.girdi, kriterler, muayeneSayisi, muayeneGunu, gunlukHedef, muayeneEnAz: enAz };
   const tur = $('birimTipi').value;
@@ -760,7 +882,8 @@ function girdiHazirla() {
   varsayimlar.push(...izlemUyarilari(girdi, etki), ...birimUyarilari(girdi, etki), ...memnuniyetUyarilari(girdi, etki));
   istisnaUyarilari(girdi, etki).forEach((u) => varsayimlar.push(u));
   if ($('kaynak-nufus').dataset.tur === 'bordro') varsayimlar.push('Nüfus geçen ayki bordrodan; SİNA\'dan doğrulanmadı.');
-  if (bordroBirimi && noSade($('birim').value) !== noSade(bordroBirimi))
+  if (!bordroBirimi) varsayimlar.push(`Bordronun birimi okunamadı, ${noSade($('birim').value)} nolu birim varsayıldı.`);
+  else if (noSade($('birim').value) !== noSade(bordroBirimi))
     varsayimlar.push(`Bordro ${bordroBirimi} nolu birimin, seçili birim ${$('birim').value || 'yok'}; vergi ve SGK bilgileri bordrodan alındı.`);
   if (!kht) varsayimlar.push('KHT geçen ayki gibi alındı.');
   const bordrodan = TIKLAR.map((k) => $(k).closest('label')).filter((l) => l.dataset.kaynak === 'bordro').map((l) => l.textContent.trim());
@@ -810,14 +933,6 @@ function kalemUyarilari(girdi, terfi, etki) {
   return u;
 }
 
-/** Motorun geçen ayki bordroyu yeniden üretip üretemediği. */
-function denetimKutusu({ kalemSayisi, fark, netFark, vekalet }) {
-  if (fark.length)
-    return el('div', { className: 'uyari' }, `Denetim: geçen ayki bordro aynen üretilemedi; net ${tl.format(Math.abs(netFark))} TL farklı. Tutmayan kalemler: ${fark.slice(0, 5).map((f) => f.ad).join(', ')}. Bu ayın sonucu da benzer oranda sapabilir.`);
-  return el('div', { className: 'bilgi' }, `Denetim: motor geçen ayki bordronun ${kalemSayisi} kalemini yeniden hesapladı, hepsi kuruşu kuruşuna aynı.` +
-    (vekalet ? ` Vergi istisnasının eksik kısmı, ayrı yatmış yaklaşık ${tl.format(vekalet)} TL vekâlet ücretiyle açıklandı.` : ''));
-}
-
 function memnuniyetUyarilari(girdi, etki) {
   const m = memnuniyetSina;
   if (!m || m.oran >= m.il) return [];
@@ -858,14 +973,99 @@ function istisnaTablosu(girdi, fark, motor) {
   return s.sort((a, b) => Math.abs(b[3]) - Math.abs(a[3]));
 }
 
-// Aralık hakedişi ocakta ödenir: matrah sıfırlanır, net geçen aydan belirgin yüksek çıkar
-function vergiYiliNotu(s) {
-  if (vergiDonemi(donem).ay !== 1) return [];
-  return [el('div', { className: 'bilgi' }, `Bu maaş ocakta ödenir ve vergi matrahı sıfırdan başlar. Gelir vergisi geçen ay ` +
-    `${tl.format(bordro.gelirVergisi)} TL idi, bu ay ${tl.format(s.gelirVergisi)} TL. Net artışın büyük kısmı buradan gelir ve yıl içinde dilim yükseldikçe geri azalır.`)];
+// ── Denetim ve uyarılar ───────────────────────────────────────
+// Motorun bildirdiği uyarıların başlığı. BILGI: kullanıcının yapacağı bir şey yok, sayıya katılmaz.
+const UYARI_ADI = {
+  BORDRO_SUPHELI: 'Bordro okuması', TAHMINI_DONEM: 'Tutarlar tahmini', TAHMINI_VERGI: 'Vergi dilimleri tahmini', TAHMINI_ENGELLILIK: 'Engellilik indirimi tahmini',
+  EKSIK_KRITER: 'Hedefi olmayan kriterler', DEVIR_AYI: 'Devreden sayı', DILIM_GECISI: 'Vergi dilimi değişiyor', NUFUS_YOK: 'Nüfus yok', SGK_GUN: 'SGK günü eksik',
+  OZEL_SIGORTA: 'Özel sigorta sınırı', TERFI: 'Terfi', GRUP2: '2. grup nüfus', YENI_VERGI_YILI: 'Yeni vergi yılı', TOPLAM_SINIR: 'Gelir sınırı', TT_KURALI: 'Tarama-takip kuralı',
+};
+const BILGI = new Set(['OZEL_SIGORTA', 'TT_KURALI', 'YENI_BIRIM_BITTI', 'YENI_BIRIM_NUFUS', 'YENI_BIRIM_SON']);
+
+/** [{ ad, metin, bilgi }]: önce kontrol edilecekler, sonra bilgi. */
+function bildirimler(s, uyarilar, { kalemSayisi, fark, netFark, vekalet }) {
+  const u = [];
+  u.push(fark.length
+    ? { ad: 'Geçen ayki bordro aynen üretilemedi', metin: `Net ${tl.format(Math.abs(netFark))} TL farklı çıktı. Tutmayan kalemler: ${fark.slice(0, 5).map((f) => f.ad).join(', ')}. Bu ayın sonucu da benzer oranda sapabilir.` }
+    : { ad: 'Geçen ayki bordroyla sınandı', metin: `Hesap kuralları bordronuzdaki ${kalemSayisi} kalemi kuruşu kuruşuna aynı buldu.`, bilgi: true });
+  if (vekalet) u.push({ ad: 'Ayrı yatmış ücret', metin: `Geçen ay vergi istisnanız eksik uygulanmış. Bu, ayrıca yatmış yaklaşık ${tl.format(vekalet)} TL vekâlet ücretiyle açıklanıyor.`, bilgi: true });
+  // Aralık hakedişi ocakta ödenir: matrah sıfırlanır, net geçen aydan belirgin yüksek çıkar
+  if (vergiDonemi(donem).ay === 1) u.push({ ad: 'Vergi yılı değişti', bilgi: true,
+    metin: `Maaş ocakta ödenir, vergi matrahı sıfırdan başlar. Gelir vergisi geçen ay ${tl.format(bordro.gelirVergisi)} TL idi, bu ay ${tl.format(s.gelirVergisi)} TL. Yıl içinde dilim yükseldikçe net azalır.` });
+  const bosKriter = [...gecerliKriterler()].some((k) => !dolu(`k-${k}-gereken`)); // hedefi 0 olan kriter olağandır, boş olan eksiktir
+  for (const { kod, mesaj } of [...uyarilar, ...s.uyarilar])
+    u.push({ ad: UYARI_ADI[kod] ?? 'Uyarı', metin: mesaj.replace(/[A-Za-z]+/g, (k) => KRITER_ADI[k] ?? k), bilgi: BILGI.has(kod) || (kod === 'EKSIK_KRITER' && !bosKriter) });
+  return u.sort((a, b) => !!a.bilgi - !!b.bilgi);
 }
 
-function sonucGoster(s, { uyarilar, varsayimlar, istisnalar, denetim, girdi }) {
+/** TT ve KHT kutusu; `oran` alttaki doluluk çubuğudur (0–1). */
+const gosterge = (renk, ad, baslik, deger, aciklama, oran = 0) => {
+  const kutu = el('div', { className: 'gosterge ' + renk, title: baslik },
+    el('div', { className: 'etiket' }, ad), el('div', { className: 'gosterge-sayi' }, deger), el('div', { className: 'gosterge-not' }, aciklama));
+  kutu.style.setProperty('--dolu', `${Math.min(100, Math.max(0, oran * 100))}%`);
+  return kutu;
+};
+
+/** Tarama-takip katsayısı: hesaplanan / birimin alabileceği en yüksek. Renk aralığı eklenti ayarlarından. */
+function ttKutusu(s, girdi, esik) {
+  const { tavan: enCok } = ttDurumu(girdi.kriterler, donem, ttBirimi(s, girdi));
+  const tavan = Math.max(enCok, s.tt), enCokYazi = asmTT.tam(tavan); // afet tabanı sınırı aşabilir
+  return gosterge(asmTT.renk(s.tt, tavan, esik), 'TT', `Tarama-takip katsayısı. ${tam(girdi.nufus)} nüfusla alınabilecek en yüksek TT ${enCokYazi}`,
+    asmTT.tam(s.tt), `en çok ${enCokYazi}`, s.tt / tavan);
+}
+
+/** KHT: dört taramanın yüzdesi, HYP panelindeki gibi. Hedef yoksa ödeme geçen ayki gibi alınır. */
+function khtKutusu(s, { kriterler }, esik) {
+  const k = khtHesapla(kriterler);
+  if (!k) return gosterge('', 'KHT', '', '—', 'hedef yok');
+  const yuzdesi = Math.round(k.oran * 100), { khtYesil, khtMavi } = { ...asmTT.VARSAYILAN_OZET, ...esik };
+  const { khtUstEsik } = PARAMETRELER.oranlar.findLast((o) => o.baslangic <= donem).hekim;
+  const odeme = !s.kht ? 'yok' : k.oran >= khtUstEsik ? 'tam' : 'yarım';
+  return gosterge(asmTT.yuzdeRenk(yuzdesi, khtYesil, khtMavi), 'KHT', 'Hipertansiyon, diyabet, KVR ve obezite taramaları',
+    '%' + yuzdesi, `${tam(k.yapilan)}/${tam(k.gereken)} · ödeme ${odeme}`, k.oran);
+}
+
+const ttBirimi = (s, girdi) => ({
+  nufus: girdi.nufus, birimTipi: girdi.birimTipi, sabit: girdi.yeniBirim || s.nufusPuani < 1000,
+  hukumlu: girdi.hastaGruplari ? girdi.hastaGruplari.hukumlu.gelen + girdi.hastaGruplari.hukumlu.gelmeyen : 0,
+});
+
+const kart = (...ic) => el('section', { className: 'kart' }, ...ic);
+// "2026'dan", "2027'den": ek, yılın son rakamının okunuşuna uyar
+const yildan = (d) => `${donemYaz(d)}'${['dan', 'den', 'den', 'ten', 'ten', 'ten', 'dan', 'den', 'den', 'dan'][d[3]]}`;
+const netKarti = (net, not, tt, kht, sayilar, ek = '') => kart(
+  el('div', { className: 'net-bas' }, el('div', { className: donem ? 'ay' : 'etiket' }, donem ? donemYaz(donem) : 'Tahmini net maaş'), ek), el('div', { className: 'net' }, net, el('small', {}, ' TL')), el('p', { className: 'gecen' }, donem ? 'tahmini net · ' : '', ...not),
+  el('div', { className: 'gostergeler' }, tt, kht),
+  el('dl', { className: 'sayilar' }, ...['Toplam gelir', 'Kesintiler', 'Nüfus puanı'].map((ad, i) => el('div', {}, el('dt', {}, ad), el('dd', {}, sayilar[i])))));
+
+/** Hesaptan önce: sonuçtaki kutuların aynısı, değerleri boş. Dökümde yalnız hemen her ay çıkan satırlar durur. */
+const HER_AY = new Set(['ilkPuanOdemesi', 'ustPuanOdemesi', 'kht', 'muayene', 'hesabaEsasBrut', 'ekTabanAylik', 'toplamGelir', 'gelirVergisi', 'damgaVergisi', 'kisiEmekli', 'kisiSaglik', 'kesintiToplami']);
+const acikBolum = new Set(); // sağda kullanıcının açtığı bölümler; her hesapta açık kalır
+function bolum(baslik, ozet, icerik) {
+  const d = el('details', { open: acikBolum.has(baslik) }, el('summary', {}, baslik + ' ', el('span', {}, ozet)), icerik);
+  d.addEventListener('toggle', () => { if (d.isConnected) d.open ? acikBolum.add(baslik) : acikBolum.delete(baslik); });
+  return d;
+}
+
+function bosSonuc(not, bekleyen) {
+  const tablo = el('table'), bos = () => el('span', { className: 'bos' }, '—');
+  for (const [k, ad, toplam] of DOKUM) {
+    if (ad === undefined && k !== 'Bilgi') tablo.append(el('tr', { className: 'baslik' }, el('th', { colSpan: 2 }, k)));
+    else if (HER_AY.has(k)) tablo.append(el('tr', { className: toplam ? 'toplam' : '' }, el('td', {}, ad), el('td', {}, bos())));
+  }
+  $('sonuc').classList.remove('eski');
+  $('sonuc').replaceChildren(
+    netKarti(bos(), [].concat(not), gosterge('', 'TT', 'Tarama-takip katsayısı', bos(), bekleyen), gosterge('', 'KHT', '', bos(), bekleyen), [bos(), bos(), bos()]),
+    el('div', { className: 'menuler' }, bolum('Döküm', bekleyen, tablo)));
+}
+
+/** Son değişikliğin nete etkisi; 1 TL'den küçükse boş. */
+function degisimEtiketi(net, bas = '') {
+  const f = oncekiNet === null ? 0 : Math.round(net - oncekiNet);
+  return f ? el('span', { className: 'degisim ' + (f < 0 ? 'az' : 'fazla') }, `${bas}${f < 0 ? '−' : '+'}${tam(Math.abs(f))} TL`) : '';
+}
+
+function sonucGoster(s, { uyarilar, varsayimlar, istisnalar, denetim, girdi }, ayarlar) {
   const { kriterler } = girdi; // matraha ve kesintiye giren girdiler dökümde de görünsün
   s = { terfiKesintisi: 2 * (girdi.terfiFarki ?? 0), ...Object.fromEntries(['maasAlacagi', 'giderAlacagi', 'terfiFarki', 'isGoremezlikOdenegi', 'digerKesinti'].map((k) => [k, girdi[k]])), ...s };
   const tablo = el('table');
@@ -884,44 +1084,63 @@ function sonucGoster(s, { uyarilar, varsayimlar, istisnalar, denetim, girdi }) {
   const degisim = el('table', {}, el('tr', {}, el('th', {}, 'Kalem'), el('th', {}, 'Net etkisi (TL)')),
     ...istisnalar.map(([ad, hesapta, kosul, f]) => el('tr', {}, el('td', {}, ad, el('small', {}, `Hesapta: ${hesapta} · ${kosul}`)), el('td', {}, (f > 0 ? '+' : '') + tl.format(f)))));
 
-  const alan = (baslik, ozet, acik, icerik) => el('details', { open: acik }, el('summary', {}, baslik + ' ', el('span', {}, ozet)), icerik);
-  const { yil, ay } = hedefAy(), fark = s.net - bordro.net, ttVar = Object.keys(s.ttDokum?.dokum ?? {}).length > 0;
+  const bildirim = bildirimler(s, uyarilar, denetim), kontrol = bildirim.filter((u) => !u.bilgi).length, kaydirma = $('panel').scrollTop;
+  const fark = s.net - bordro.net, ttVar = Object.keys(s.ttDokum?.dokum ?? {}).length > 0;
   $('sonuc').replaceChildren(
-    el('h2', { className: 'ay' }, `${AY_ISIM[ay]} ${yil}`, el('small', {}, ' tahmini net maaş')),
-    el('div', { className: 'net' }, para(s.net), el('small', {}, ' TL')),
-    el('p', { className: 'gecen' }, el('b', {}, donemYaz(bordro.donem)), ' bordrosundan ', el('b', {}, tl.format(Math.abs(fark))), ` TL ${fark < 0 ? 'az' : 'fazla'}`),
-    el('dl', { className: 'sayilar' }, ...[['Toplam gelir', para(s.toplamGelir)], ['Kesintiler', para(s.kesintiToplami)],
-      ['Tarama-takip katsayısı', String(s.tt).replace('.', ',')], ['Nüfus puanı', para(s.nufusPuani)]].map(([a, b]) => el('div', {}, el('dt', {}, a), el('dd', {}, b)))),
-    ...vergiYiliNotu(s), denetimKutusu(denetim),
-    ...[...uyarilar, ...s.uyarilar].map((u) => el('div', { className: 'uyari' }, u.mesaj.replace(/[A-Za-z]+/g, (k) => KRITER_ADI[k] ?? k))),
-    alan('Varsayımlar', String(varsayimlar.length), true, el('ul', {}, ...varsayimlar.map((m) => el('li', {}, m)))),
-    alan('Döküm', 'gelir ve kesintiler', true, tablo),
-    alan('Değişirse neti oynatacak kalemler', '', false, degisim),
-    alan('Tarama-takip', '', false, ttVar ? tt : el('p', {}, `Katsayı 1: ${s.ttDokum?.neden ?? 'kriter yok'}. Tarama-takip oranları bu ay neti etkilemez.`)),
+    netKarti(para(s.net),
+      [`${yildan(bordro.donem)} `, el('b', { className: fark < 0 ? 'az' : 'fazla' }, `${tl.format(Math.abs(fark))} TL ${fark < 0 ? 'az' : 'fazla'}`)],
+      ttKutusu(s, girdi, ayarlar?.ttEsik), khtKutusu(s, girdi, ayarlar?.ozetEsik), [para(s.toplamGelir), para(s.kesintiToplami), para(s.nufusPuani)], degisimEtiketi(s.net, 'son değişiklik ')),
+    el('div', { className: 'menuler' }, bolum('Döküm', 'gelir ve kesintiler', tablo),
+    bolum('Denetim ve uyarılar', kontrol ? el('em', { className: 'dikkat' }, `${kontrol} uyarı`) : 'uyarı yok',
+      el('ul', { className: 'bildirim' }, ...bildirim.map((u) => el('li', { className: u.bilgi ? '' : 'dikkat' }, el('b', {}, u.ad), u.metin)))),
+    bolum('Varsayımlar', String(varsayimlar.length), el('ul', {}, ...varsayimlar.map((m) => el('li', {}, m)))),
+    bolum('Değişirse neti oynatacak kalemler', '', degisim),
+    bolum('Tarama-takip', '', ttVar ? tt : el('p', {}, `Katsayı 1: ${s.ttDokum?.neden ?? 'kriter yok'}. Tarama-takip oranları bu ay neti etkilemez.`))),
   );
-  sonucSil();
+  $('serit-net').replaceChildren(el('strong', {}, donemYaz(donem)), 'net ', el('b', {}, `${tam(Math.round(s.net))} TL`), degisimEtiketi(s.net));
+  $('serit').hidden = false;
+  sonNet = s.net;
+  $('hesap-hata').hidden = true;
   $('sonuc').classList.remove('eski');
-  $('sonuc').hidden = false;
-  $('rehber').hidden = true;
-  $('panel-govde').scrollTop = 0;
-  if (matchMedia('(max-width: 960px)').matches) $('panel').scrollIntoView();
+  $('panel').scrollTop = kaydirma;
+  sonucVar = true;
 }
 
-$('btn-hesapla').addEventListener('click', () => {
+let nufusSayaci;
+async function hesapla() {
+  const { hypAyarlar } = await chrome.storage.local.get('hypAyarlar');
+  if (!hesaplanabilir) return; // bu arada bordro ya da birim değişti
   try {
     const hazir = girdiHazirla(), { motor, girdi, varsayimlar } = hazir;
     const s = motor.hesapla(girdi);
     if (s.ttDokum?.kural === '2021' && Object.keys(s.ttDokum.dokum).length) varsayimlar.push('Nisan 2026 ve öncesinin tarama-takip kuralı yaklaşık biliniyor; katsayı binde birkaç sapabilir.');
+    const kazanc = kurus(motor.hesapla({ ...girdi, ozelSigorta: 0 }).gelirVergisi - s.gelirVergisi);
+    sonucGoster(s, hazir, hypAyarlar);
     gviYaz(s.gvi);
-    sonucGoster(s, hazir);
-    kazancYaz(kurus(motor.hesapla({ ...girdi, ozelSigorta: 0 }).gelirVergisi - s.gelirVergisi));
+    kazancYaz(kazanc);
+    nufusSakla(ttBirimi(s, girdi));
   } catch (e) {
-    sonucSil();
-    $('hesap-hata').textContent = 'Hesaplanamadı: ' + e.message;
+    // Alan yarım ya da boş kaldı: son sonuç soluk durur, alan düzelince yenilenir. Odak kullanıcının yazdığı yerde kalır.
+    clearTimeout(nufusSayaci);
+    $('hesap-hata').replaceChildren(`${sonucVar ? 'Sonuç güncellenmedi' : 'Hesaplanamadı'}: ${e.message} `);
+    if (e.alan) {
+      const git = el('button', { type: 'button', className: 'baglanti' }, 'Alana git');
+      git.addEventListener('click', () => goster(e.alan));
+      $('hesap-hata').append(git);
+    }
     $('hesap-hata').hidden = false;
-    if (e.alan) goster(e.alan);
+    $('sonuc').classList.toggle('eski', sonucVar);
+    $('serit-net').textContent = 'Sonuç güncellenmedi';
   }
   adimlariYaz();
-});
+}
 
-adimlariYaz();
+/** Nüfus başka birimin bordrosundansa saklanmaz; bu birimin geçen ayki bordrosundansa o aya yazılır. Yarım yazılan sayı saklanmasın diye beklenir. */
+function nufusSakla(birim) {
+  clearTimeout(nufusSayaci);
+  const bordrodan = $('kaynak-nufus').dataset.tur === 'bordro', no = $('birim').value, ay = donem, nufusAyi = bordrodan ? bordro.donem : donem;
+  if (bordrodan && noSade(no) !== noSade(bordroBirimi)) return;
+  nufusSayaci = setTimeout(() => nufusKaydet(no, ay, birim, nufusAyi).catch(() => {}), 2000);
+}
+
+kayitliVeriyiYukle();

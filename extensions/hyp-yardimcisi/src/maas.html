@@ -7,42 +7,60 @@
 <link rel="stylesheet" href="maas.css">
 </head>
 <body>
-<header>
+<header><div class="en">
   <img src="../icons/icon48.png" alt="">
   <h1>Maaş Simülasyonu</h1>
-  <p>Bordro ve maaş verisi yalnız bu sekmede işlenir; saklanmaz, hiçbir dış kaynağa iletilmez.</p>
-</header>
+  <p>Alan renkleri:
+    <em data-tur="sina">SİNA / HYP</em> <em data-tur="bordro">bordro</em> <em data-tur="resmi">resmî oran</em>
+    <em data-tur="elle">elle girildi</em> <em data-tur="dikkat">eksik veya tahmin</em></p>
+</div></header>
 
-<main>
+<main><div class="en sutunlar">
   <!-- ── Sol: adımlar ── -->
   <div id="adimlar">
-    <p class="aciklama">Alan renkleri:
-      <em data-tur="sina">SİNA / HYP</em> <em data-tur="bordro">bordro</em> <em data-tur="resmi">resmî oran</em>
-      <em data-tur="elle">elle girildi</em> <em data-tur="dikkat">eksik veya tahmin</em></p>
-
     <section class="adim" id="adim-1">
-      <h2>Önceki ayın bordrosu</h2>
+      <div class="bas"><h2>Birim</h2><span class="ozet" id="ozet-adim-1"></span><button class="baglanti" id="ac-1" type="button" hidden>Değiştir</button></div>
       <div class="govde">
-        <label class="dosya" id="dosya-alani">
-          <input type="file" id="dosya" accept="application/pdf">
-          <b id="dosya-adi">Bordro PDF'ini seçin</b>
-          <span id="dosya-ipucu">veya buraya sürükleyin</span>
-        </label>
-        <p id="bordro-durum" class="durum" role="status"></p>
+        <select id="birim" aria-label="Birim"></select>
       </div>
     </section>
 
     <section class="adim" id="adim-2">
-      <h2>HYP ve SİNA verisi <span id="donem"></span></h2>
+      <div class="bas"><h2>Önceki ayın bordrosu</h2><span class="ozet" id="ozet-adim-2"></span><button class="baglanti" id="ac-2" type="button" hidden>Değiştir</button></div>
       <div class="govde">
-        <label class="satir">Birim <select id="birim"></select></label>
-        <div class="dugmeler">
-          <button id="btn-hedef">Hedefleri Çek (SİNA)</button>
-          <button id="btn-hyp" hidden>Yapılanları Güncelle (HYP)</button>
+        <label class="dosya" id="dosya-alani">
+          <input type="file" id="dosya" accept="application/pdf">
+          <b id="dosya-adi">Bordro PDF'ini seçin</b>
+          <span>veya buraya sürükleyin</span>
+        </label>
+        <div id="uyusmazlik" class="engel" role="alert" hidden></div>
+        <p id="bordro-durum" class="durum" role="status"></p>
+        <p class="ipucu">Bordrolarınızı <a href="https://ekipportal.saglik.gov.tr/" target="_blank" rel="noopener noreferrer">Ekip Portal</a> sitesinden, <b>Menü → Bordrolarım</b> adımından indirebilirsiniz.</p>
+      </div>
+    </section>
+
+    <section class="adim" id="adim-3">
+      <div class="bas"><h2>SİNA ve HYP verisi</h2><span class="ozet" id="ozet-adim-3"></span><button class="baglanti" id="ac-3" type="button" hidden>Ayrıntı</button></div>
+      <div class="govde">
+        <div id="cekim">
+          <div class="ara" id="ara-sina">
+            <div class="ara-bas"><b>Hedefler, nüfus, muayene ve izlemler</b><small id="ara-sina-not"></small></div>
+            <div class="dugmeler">
+              <button id="btn-hedef">Hedefleri Çek (SİNA)</button>
+              <button id="btn-elle" class="baglanti" type="button" hidden>Bu değerlerle devam et</button>
+            </div>
+          </div>
+          <div class="ara" id="ara-hyp" hidden>
+            <div class="ara-bas"><b>Güncel yapılanlar (HYP)</b><small id="ara-hyp-not"></small></div>
+            <div class="dugmeler">
+              <button id="btn-hyp">Yapılanları Güncelle (HYP)</button>
+              <button id="btn-hyp-atla" class="baglanti" type="button">SİNA'daki yapılanlarla devam et</button>
+            </div>
+          </div>
         </div>
-        <p class="ipucu">SİNA tuşu hedefleri, nüfusu, muayeneyi, memnuniyeti, aşı ve izlemleri tek seferde okur.</p>
-        <p id="kayit-durum" class="durum" role="status"></p>
+        <p id="kesin-uyari" class="sari" hidden></p>
         <p id="sina-durum" class="durum" role="status"></p>
+        <p id="kayit-durum" class="durum" role="status"></p>
 
         <details id="ayrinti-kriterler">
           <summary>Kriterler <span id="ozet-kriterler"></span><em id="kaynak-kriterler"></em></summary>
@@ -81,8 +99,8 @@
       </div>
     </section>
 
-    <section class="adim" id="adim-3">
-      <h2>Vergi dilimleri ve zam</h2>
+    <section class="adim" id="adim-4">
+      <div class="bas"><h2>Vergi dilimleri ve zam</h2><span class="ozet" id="ozet-adim-4"></span><button class="baglanti" id="ac-4" type="button" hidden>Ayrıntı</button></div>
       <div class="govde">
         <div class="dugmeler"><button id="btn-oran" class="ikincil">Resmî kaynaklardan güncelle</button></div>
         <p id="oran-durum" class="durum" role="status"></p>
@@ -115,8 +133,8 @@
       </div>
     </section>
 
-    <section class="adim" id="adim-4">
-      <h2>Sizden istenenler</h2>
+    <section class="adim" id="adim-5">
+      <div class="bas"><h2>Sizden istenenler</h2><span class="ozet" id="ozet-adim-5"></span></div>
       <div class="govde">
         <h3>Teşvik ve ödemeler</h3>
         <div class="kutular">
@@ -207,19 +225,17 @@
     </section>
   </div>
 
-  <!-- ── Sağ: rehber, sonra sonuç ── -->
-  <aside id="panel" aria-label="Hesap paneli">
-    <div id="panel-govde">
-      <div id="hesap-hata" class="hata-kutu" role="alert" hidden></div>
-      <div id="rehber"></div>
-      <div id="sonuc" hidden></div>
-    </div>
-    <div id="panel-alt">
-      <p id="eski-not" hidden>Girdiler değişti. Sonuç eski verilerle hesaplandı.</p>
-      <button id="btn-hesapla" class="ana" disabled>Hesapla</button>
-    </div>
+  <!-- ── Sağ: sonuç; veri gelene kadar aynı kutular boş durur ── -->
+  <aside id="panel" aria-label="Hesap sonucu">
+    <div id="hesap-hata" class="hata-kutu" role="alert" hidden></div>
+    <div id="sonuc"></div>
   </aside>
-</main>
+</div></main>
+
+<!-- Dar pencerede sonuç sayfanın altında kalır; net bu şeritte görünür -->
+<div id="serit" hidden><span id="serit-net"></span><a href="#panel">Ayrıntı</a></div>
+
+<script src="tt-gosterge.js"></script>
 <script type="module" src="maas.js"></script>
 </body>
 </html>

@@ -4,7 +4,7 @@ HYP ve SINA için aile hekimliği yardımcı tarayıcı eklentisi (Chrome, Edge,
 
 ## Neler yapar?
 
-- **SINA paneli:** Seçilen ayın pozitif performans ve otizm tarama hedeflerini okur.
+- **SINA paneli:** Seçilen ayın pozitif performans ve otizm tarama hedeflerini, birimin o ayki nüfusunu okur.
   İsterseniz her gün belirlediğiniz saatte de çeker.
 - **HYP hedef paneli:** Hedef, yapılan, kalan ve devreden sayılarını HYP ekranında gösterir.
 - **Davet paneli:** Muayeneye davet listesinde sayfanın kendi tuşlarını tek bir yerde,

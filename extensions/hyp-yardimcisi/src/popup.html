@@ -2,30 +2,35 @@
 <html lang="tr">
 <head>
 <meta charset="UTF-8">
+<title>HYP Yardımcısı</title>
 <link rel="stylesheet" href="popup.css">
 </head>
 <body>
+<header>
+  <img src="../icons/icon48.png" alt="">
+  <h1>HYP Yardımcısı</h1>
+  <button id="btn-ayarlar" data-ac="AYARLAR_AC" title="Ayarlar" aria-label="Ayarlar"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2.6"/><circle cx="12" cy="12" r="6.5"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1"/></svg></button>
+</header>
 
-<!-- ───────── Header: logo + ad + ayarlar ───────── -->
-<div class="header">
-  <img class="header-logo" src="../icons/icon48.png" alt="logo">
-  <div class="header-text">
-    <h1>HYP Yardımcısı — ASM Çözüm</h1>
-    <div class="header-sub">HYP / SINA için aile hekimliği yardımcısı</div>
+<!-- Bu ayın özeti: yalnız kayıtlı veriden, HYP panelindekiyle aynı sayılar (popup.js) -->
+<section>
+  <div class="bas"><b id="birim">Birim</b><span id="ay"></span></div>
+  <div id="yer"></div>
+  <div class="kutular">
+    <div class="kutu" id="tt"><span>TT</span><b>—</b></div>
+    <div class="kutu" id="kht"><span>KHT</span><b>—</b></div>
   </div>
-  <button class="btn-ayarlar" id="btn-ayarlar" title="Ayarlar">⚙</button>
-</div>
+  <p id="not"></p>
+</section>
 
-<!-- ───────── Hızlı erişim ───────── -->
-<div class="butonlar">
-  <button class="btn-sina" id="btn-sina">→ SINA'ya Git</button>
-  <button class="btn-hyp"  id="btn-hyp">→ HYP'ye Git</button>
-</div>
+<nav>
+  <button class="hyp" data-ac="HYP_SEKME_AC"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><path d="M12 12h.01"/></svg>HYP</button>
+  <button class="sina" data-ac="SINA_SEKME_AC"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16M6 16v-4M12 16V5M18 16V9"/></svg>SİNA</button>
+  <button class="maas" data-ac="MAAS_AC" title="Maaş Simülasyonu"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8v3H8zM8 14h.01M12 14h.01M16 14h.01M8 17h.01M12 17h.01M16 17h.01"/></svg>Maaş</button>
+</nav>
 
-<div class="butonlar">
-  <button class="btn-sina" id="btn-maas">💰 Maaş Simülasyonu</button>
-</div>
-
+<script src="ortak.js"></script>
+<script src="tt-gosterge.js"></script>
 <script src="popup.js"></script>
 </body>
 </html>

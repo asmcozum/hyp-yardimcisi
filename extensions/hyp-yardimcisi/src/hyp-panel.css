@@ -159,15 +159,16 @@ ul.topbar-items {
 /* ---------- Özet Kutular ---------- */
 .asm-ozet {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 6px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  container-type: inline-size; /* sayılar panel genişliğine göre boyutlanır */
   margin-bottom: 8px;
 }
 
 .asm-ozet-kutu {
   background: #fff;
   border-radius: 8px;
-  padding: 8px 6px;
+  padding: 5px 4px;
   text-align: center;
   border: 1px solid #e8ecf0;
   box-shadow: 0 1px 3px rgba(0,0,0,0.06);
@@ -194,33 +195,44 @@ ul.topbar-items {
 .asm-ozet-kutu.asm-ozet-kirmizi .asm-ozet-sayi { color: #e74c3c; }
 
 .asm-ozet-sayi {
-  font-size: 20px;
+  font-size: clamp(16px, calc(8.2cqi - 4.5px), 24px);
   font-weight: 700;
   color: #e74c3c;
-  line-height: 1.2;
+  line-height: 1.1;
+  white-space: nowrap;
 }
 
+.asm-ozet-tt small { font-size: .65em; font-weight: 600; opacity: .75; }
 
-.asm-ozet-etiket { font-size: 10px; color: #888; margin-top: 2px; }
+.asm-ozet-etiket { font-size: clamp(11px, 3.9cqi, 13px); font-weight: 600; color: #2c3e50; line-height: 1.25; white-space: nowrap; }
+.asm-ozet-etiket span { font-weight: 400; color: #5b6b78; }
 
 /* ---------- Kaynak Bilgisi ---------- */
 .asm-sina-bilgi {
-  font-size: 11px;
-  color: #888;
-  margin-bottom: 8px;
-  padding: 4px 8px;
-  background: #fff;
-  border: 1px solid #e8ecf0;
-  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -1px 0 6px;
+  font-size: 11.5px;
   line-height: 1.5;
+  color: #5b6b78;
+  white-space: nowrap;
 }
 
+/* Kutularla kartları ayıran çizgi, yazının iki yanında */
+.asm-sina-bilgi::before,
+.asm-sina-bilgi::after { content: ''; flex: 1; height: 1px; background: #d5dce3; }
+.asm-sina-bilgi b { font-weight: 600; color: #2c3e50; }
+
 /* ---------- Kartlar ---------- */
+#asm-kartlar { container-type: inline-size; } /* dar panelde kart yazıları küçülür */
 .asm-kart {
   background: #fff;
+  position: relative;
+  overflow: hidden; /* alttaki çubuk köşelere uyar */
   border-radius: 10px;
-  padding: 10px 12px;
-  margin-bottom: 7px;
+  padding: 8px 12px 11px;
+  margin-bottom: 6px;
   border-left: 3px solid #e74c3c;
   box-shadow: 0 1px 4px rgba(0,0,0,0.06);
 }
@@ -233,19 +245,25 @@ ul.topbar-items {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 6px;
+  gap: 8px;
 }
 
 .asm-kart-tur {
-  font-weight: 700;
-  font-size: 13px;
-  color: #2c3e50;
+  font-weight: 600;
+  font-size: clamp(12px, 4.85cqi, 16px);
+  line-height: 1.3;
+  white-space: nowrap;
+  color: var(--kart-ad, #2c3e50);
 }
 
+/* KARDİYOVASKÜLER dar panelde rozeti kaydırmasın; 360 px'te öbür kartlarla aynı boydadır */
+.asm-kart-uzun-ad .asm-kart-baslik .asm-kart-tur { font-size: clamp(10px, calc(7.1cqi - 7.7px), 16px); }
+
 .asm-kart-rozet {
-  font-size: 11px;
-  font-weight: 700;
-  padding: 2px 8px;
+  font-size: clamp(9px, 3.65cqi, 12px);
+  line-height: 1.4;
+  font-weight: 600;
+  padding: 2px 9px;
   border-radius: 12px;
   white-space: nowrap;
 }
@@ -264,24 +282,17 @@ ul.topbar-items {
 }
 
 /* ---------- Progress ---------- */
-.asm-progress-wrap {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 6px;
-}
-
 .asm-progress-bar {
-  flex: 1;
-  height: 6px;
-  background: #f0f0f0;
-  border-radius: 3px;
-  overflow: hidden;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 5px;
+  background: rgba(0,0,0,0.06);
 }
 
 .asm-progress-dolu {
   height: 100%;
-  border-radius: 3px;
   transition: width 0.5s ease;
 }
 
@@ -291,9 +302,8 @@ ul.topbar-items {
 .asm-progress-dolu.gri     { background: #ddd; }
 
 .asm-progress-yuzde {
-  font-size: 12px;
+  font-size: 1.48em;
   font-weight: 700;
-  min-width: 34px;
   text-align: right;
 }
 .asm-progress-yuzde.mavi    { color: #2980b9; }
@@ -304,13 +314,24 @@ ul.topbar-items {
 /* ---------- Kart Detay ---------- */
 .asm-kart-detay {
   display: flex;
-  flex-wrap: wrap;
-  gap: 3px 10px;
-  font-size: 11px;
-  color: #888;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px;
+  white-space: nowrap;
 }
 
-.asm-kart-detay b { color: #2c3e50; }
+/* Sütunlar sabittir: rakamlar sağa yaslı, yazılar bütün kartlarda alt altadır */
+.asm-kart-sayilar {
+  display: grid;
+  grid-template-columns: minmax(2.7em, max-content) 4.1em minmax(3.13em, max-content) 3.2em 4.45em;
+  align-items: baseline;
+  font-size: clamp(8.5px, 3.5cqi, 11.5px);
+  font-weight: 500;
+  color: #5b6b78;
+}
+
+.asm-kart-sayilar b { font-size: 1.39em; color: #2c3e50; text-align: right; }
+.asm-kart-sayilar b + span { padding-left: 0.26em; }
 
 /* ---------- Hata / Boş Durum ---------- */
 .asm-hata {
@@ -373,19 +394,22 @@ ul.topbar-items {
 #asm-panel-footer {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 6px 12px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
+  padding: 6px 10px;
   background: #fff;
   border-top: 1px solid #e8ecf0;
   flex-shrink: 0;
 }
 
 #asm-ay-secici {
+  margin-right: auto;
   font-size: 11px;
   color: #555;
   border: 1px solid #ddd;
   border-radius: 6px;
-  padding: 3px 6px;
+  padding: 3px 2px;
   background: #f9f9f9;
   cursor: pointer;
   font-family: 'Poppins', sans-serif;
@@ -393,18 +417,35 @@ ul.topbar-items {
 }
 #asm-ay-secici:focus { outline: none; border-color: #29385c; }
 
-#asm-panel-yenile {
+.asm-alt-tus {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   background: #f5f5f5;
   border: 1px solid #ddd;
   color: #555;
-  padding: 4px 10px;
+  padding: 4px 6px;
   border-radius: 6px;
   cursor: pointer;
-  font-size: 12px;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
   font-family: 'Poppins', sans-serif;
 }
-
-#asm-panel-yenile:hover { background: #e8e8e8; }
+.asm-alt-tus:hover { background: #e8e8e8; }
+.asm-alt-tus svg {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#asm-sina-cek { background: #2980b9; border-color: #2980b9; color: #fff; }
+#asm-sina-cek:hover { background: #1f6ea0; }
 
 
 /* ---------- Maaş sayfasının Yenile işareti ---------- */

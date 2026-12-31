@@ -2,141 +2,94 @@
 <html lang="tr">
 <head>
 <meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ayarlar — HYP Yardımcısı — ASM Çözüm</title>
 <link rel="stylesheet" href="settings.css">
 </head>
 <body>
 
-<div class="page-wrap">
-
-<!-- Sol: logo + brand (web panel login-left) -->
-<div class="page-left">
-  <div class="logo-wrap">
-    <img class="logo-img" src="../images/asmcozum400.jpg" alt="HYP Yardımcısı — ASM Çözüm">
-  </div>
-  <div class="brand">
-    <h2>HYP Yardımcısı — ASM Çözüm</h2>
-    <div class="brand-divider"></div>
-    <div class="brand-sub">Ayarlar &amp; Yapılandırma</div>
-  </div>
-  <span class="version-tag" id="versiyon-metin"></span>
-</div>
-
-<!-- Sağ: ayarlar içeriği (web panel login-right) -->
-<div class="page-right">
+<main>
 <div class="sayfa">
 
-  <!-- HYP Panel Ayarları -->
-  <div class="bolum">
-    <div class="bolum-baslik">📋 HYP Panel Ayarları</div>
+  <!-- Sol sütun: logo, panel ayarları, veri -->
+  <div class="sol">
+    <div class="bolum marka">
+      <div class="logo-cerceve"><img src="../images/asmcozum400.jpg" alt="ASM Çözüm"></div>
+      <h1>HYP Yardımcısı</h1>
+      <p>Ayarlar &amp; Yapılandırma</p>
+    </div>
 
-    <div class="satir">
-      <span class="satir-ikon">👁️</span>
-      <div class="satir-metin">
-        <div class="satir-etiket">Varsayılan açık</div>
-        <div class="satir-aciklama">HYP sayfası açıldığında panel açık gelsin</div>
-      </div>
-      <div class="satir-kontrol">
+    <section class="bolum">
+      <h2>HYP paneli</h2>
+      <div class="satir">
+        <div class="satir-metin">
+          <div class="satir-etiket">Varsayılan açık</div>
+          <div class="satir-aciklama">HYP sayfası açılınca panel açık gelsin</div>
+        </div>
         <label class="toggle">
-          <input type="checkbox" id="panel-acik">
+          <input type="checkbox" id="panel-acik" aria-label="HYP paneli varsayılan açık">
           <span class="toggle-slider"></span>
         </label>
       </div>
-    </div>
-
-    <div class="satir">
-      <span class="satir-ikon">📏</span>
-      <div class="satir-metin">
-        <div class="satir-etiket">Panel genişliği</div>
-        <div class="satir-aciklama">Yan panel genişliği (280–500 piksel)</div>
-      </div>
-      <div class="satir-kontrol">
+      <div class="satir">
+        <div class="satir-metin">
+          <div class="satir-etiket">Panel genişliği</div>
+          <div class="satir-aciklama">280–500 piksel</div>
+        </div>
         <div class="range-wrap">
-          <input type="range" class="range-input" id="panel-genislik" min="280" max="500" step="10">
+          <input type="range" class="range-input" id="panel-genislik" min="280" max="500" step="10" aria-label="HYP panel genişliği">
           <span class="range-val" id="panel-genislik-val">360px</span>
         </div>
       </div>
-    </div>
-  </div>
-
-  <!-- SINA Panel Ayarları -->
-  <div class="bolum">
-    <div class="bolum-baslik">📊 SINA Panel Ayarları</div>
-
-    <div class="satir">
-      <span class="satir-ikon">👁️</span>
-      <div class="satir-metin">
-        <div class="satir-etiket">Varsayılan açık</div>
-        <div class="satir-aciklama">SINA sayfası açıldığında panel açık gelsin</div>
+      <div class="satir">
+        <div class="satir-metin">
+          <div class="satir-etiket">SINA kesinleşme günü</div>
+          <div class="satir-aciklama">Sonraki ayın bu gününden itibaren çekilen veri kesin sayılır</div>
+        </div>
+        <select class="sel-input" id="sina-kesin-gun" aria-label="SINA kesinleşme günü">
+          <option value="1">1</option>
+          <option value="2">2</option>
+          <option value="3">3</option>
+          <option value="4">4</option>
+          <option value="5">5</option>
+          <option value="6">6</option>
+          <option value="7">7</option>
+          <option value="8" selected>8</option>
+          <option value="9">9</option>
+          <option value="10">10</option>
+        </select>
       </div>
-      <div class="satir-kontrol">
+    </section>
+
+    <section class="bolum">
+      <h2>SINA paneli</h2>
+      <div class="satir">
+        <div class="satir-metin">
+          <div class="satir-etiket">Varsayılan açık</div>
+          <div class="satir-aciklama">SINA sayfası açılınca panel açık gelsin</div>
+        </div>
         <label class="toggle">
-          <input type="checkbox" id="sina-panel-acik">
+          <input type="checkbox" id="sina-panel-acik" aria-label="SINA paneli varsayılan açık">
           <span class="toggle-slider"></span>
         </label>
       </div>
-    </div>
-
-    <div class="satir">
-      <span class="satir-ikon">📏</span>
-      <div class="satir-metin">
-        <div class="satir-etiket">Panel genişliği</div>
-        <div class="satir-aciklama">SINA yan panel genişliği (220–420 piksel)</div>
-      </div>
-      <div class="satir-kontrol">
+      <div class="satir">
+        <div class="satir-metin">
+          <div class="satir-etiket">Panel genişliği</div>
+          <div class="satir-aciklama">300–500 piksel</div>
+        </div>
         <div class="range-wrap">
-          <input type="range" class="range-input" id="sina-panel-genislik" min="300" max="500" step="10">
+          <input type="range" class="range-input" id="sina-panel-genislik" min="300" max="500" step="10" aria-label="SINA panel genişliği">
           <span class="range-val" id="sina-panel-genislik-val">300px</span>
         </div>
       </div>
-    </div>
-  </div>
-
-  <!-- Uyarı Eşikleri -->
-  <div class="bolum">
-    <div class="bolum-baslik">🎯 Eşik Ayarları</div>
-    <div class="esik-icerik">
-      <div class="esik-tablo">
-        <div class="esik-tablo-baslik">
-          <span class="esik-ad">Özet Yüzdeler</span>
-          <span class="esik-tb-deg">Alt&nbsp;%</span>
-		  <span class="esik-tb-deg">Üst&nbsp;%</span>
+      <!-- value = gece yarısından itibaren dakika (HH*60+MM) -->
+      <div class="satir">
+        <div class="satir-metin">
+          <div class="satir-etiket">Günlük veri çekme saati</div>
+          <div class="satir-aciklama">SINA oturumunuz açık olmalı</div>
         </div>
-        <div class="esik-satir">
-          <span class="esik-ad">HYP</span>
-          <input type="number" class="num-input esik-input" id="ozet-hyp-mavi"  min="0" max="100">
-		  <input type="number" class="num-input esik-input" id="ozet-hyp-yesil" min="1" max="100">
-        </div>
-        <div class="esik-satir">
-          <span class="esik-ad">KHT</span>
-          <input type="number" class="num-input esik-input" id="ozet-kht-mavi"  min="0" max="100">
-		  <input type="number" class="num-input esik-input" id="ozet-kht-yesil" min="1" max="100">
-        </div>
-      </div>
-      <div class="esik-tablo">
-        <div class="esik-tablo-baslik">
-          <span class="esik-ad">Tarama / İzlem</span>
-          <span class="esik-tb-deg">Alt&nbsp;%</span>
-          <span class="esik-tb-deg">Üst&nbsp;%</span>
-        </div>
-        <div id="esik-tablo"></div>
-      </div>
-    </div>
-  </div>
-
-  <!-- Zamanlanmış SINA Veri Çekme -->
-  <div class="bolum">
-    <div class="bolum-baslik">📥 Zamanlanmış SINA Veri Çekme</div>
-
-    <div class="satir">
-      <span class="satir-ikon">⏰</span>
-      <div class="satir-metin">
-        <div class="satir-etiket">Veri çekme saati</div>
-        <div class="satir-aciklama">SINA pozitif performans verisi her gün bu saatte çekilir (SINA oturumunuz açık olmalı)</div>
-      </div>
-      <div class="satir-kontrol">
-        <!-- value = gece yarısından itibaren dakika (HH*60+MM) -->
-        <select class="sel-input" id="sina-saati">
+        <select class="sel-input" id="sina-saati" aria-label="Günlük veri çekme saati">
           <option value="510">08:30</option>
           <option value="570">09:30</option>
           <option value="630">10:30</option>
@@ -144,49 +97,53 @@
           <option value="750" selected>12:30</option>
         </select>
       </div>
-    </div>
-  </div>
+    </section>
 
-  <!-- Veri Durumu -->
-  <div class="bolum">
-    <div class="bolum-baslik">📅 Veri Durumu</div>
-    <div class="bilgi-satir">
-      <span class="bilgi-anahtar">Son kayıtlı SINA ayı</span>
-      <span class="bilgi-deger" id="son-sina-guncelleme">—</span>
-    </div>
-    <div class="bilgi-satir">
-      <span class="bilgi-anahtar">Kayıtlı SINA ayları</span>
-      <span class="bilgi-deger" id="sina-ay-sayisi">—</span>
-    </div>
-  </div>
-
-  <!-- Veri Yönetimi -->
-  <div class="bolum bolum-tehlike">
-    <div class="bolum-baslik">🗑 Veri Yönetimi</div>
-
-    <div class="satir">
-      <span class="satir-ikon">📊</span>
-      <div class="satir-metin">
-        <div class="satir-etiket">Yerel Tarama/İzlem Verileri</div>
-        <div class="satir-aciklama">Kayıtlı tüm veriler silinir, geri alınamaz</div>
+    <section class="bolum">
+      <h2>Veri</h2>
+      <div class="bilgi-satir"><span>Son kayıtlı SINA ayı</span><b id="son-sina-guncelleme">—</b></div>
+      <div class="bilgi-satir"><span>Kayıtlı SINA ayları</span><b id="sina-ay-sayisi">—</b></div>
+      <div class="satir">
+        <div class="satir-metin">
+          <div class="satir-etiket">Yerel tarama / izlem verileri</div>
+          <div class="satir-aciklama">Hepsi silinir, geri alınamaz</div>
+        </div>
+        <button class="btn btn-sil-veri" id="btn-sina-sil">Sil</button>
       </div>
-      <div class="satir-kontrol">
-        <button class="btn btn-sil-veri" id="btn-sina-sil">🗑 Sil</button>
-      </div>
-    </div>
+    </section>
   </div>
 
-  <!-- Kaydet -->
-  <div class="kaydet-wrap">
+  <!-- Sağ sütun: satırlar settings.js içinde oluşturulur -->
+  <section class="bolum">
+    <h2>Hedef sınırları</h2>
+    <div class="esik-baslik"><h3>Özet göstergeler</h3><span>Alt&nbsp;%</span><span>Üst&nbsp;%</span></div>
+    <div id="esik-ozet"></div>
+    <p class="esik-not">TT üst sınırı boşsa birimin alabileceği en yüksek değer kullanılır.</p>
+    <div class="esik-baslik"><h3>Taramalar</h3><span>Alt&nbsp;%</span><span>Üst&nbsp;%</span></div>
+    <div id="esik-tarama"></div>
+    <div class="esik-baslik"><h3>İzlemler</h3><span>Alt&nbsp;%</span><span>Üst&nbsp;%</span></div>
+    <div id="esik-izlem"></div>
+  </section>
+
+</div>
+
+<footer>
+  <div class="alt-sol">
+    <button class="btn btn-hyp" id="btn-hyp-git">HYP'ye Git →</button>
+    <button class="btn btn-maas" id="btn-maas"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8v3H8zM8 14h.01M12 14h.01M16 14h.01M8 17h.01M12 17h.01M16 17h.01"/></svg>Maaş Simülasyonu</button>
+  </div>
+  <div class="alt-orta">
     <span class="bildirim" id="bildirim" role="status" aria-live="polite"></span>
-    <button class="btn btn-sifirla" id="btn-sifirla">↺ Sıfırla</button>
-    <button class="btn btn-kaydet" id="btn-kaydet">✓ Kaydet</button>
+    <span class="surum" id="versiyon-metin"></span>
   </div>
+  <div class="alt-sag">
+    <button class="btn btn-sifirla" id="btn-sifirla">Sıfırla</button>
+    <button class="btn btn-kaydet" id="btn-kaydet">Kaydet</button>
+  </div>
+</footer>
+</main>
 
-</div><!-- /sayfa -->
-</div><!-- /page-right -->
-</div><!-- /page-wrap -->
-
-<script src="settings.js"></script>
+<script src="tt-gosterge.js"></script>
+<script type="module" src="settings.js"></script>
 </body>
 </html>

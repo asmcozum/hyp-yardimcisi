@@ -43,26 +43,43 @@ const VARSAYILAN_ESIKLER = {
   'KANSER MAMOGRAFİ TARAMASI':  { alt: 40, ust: 90 },
   'KANSER SERVİKS TARAMASI':    { alt: 50, ust: 90 },
 };
-const VARSAYILAN_OZET_ESIK = { hypYesil: 80, hypMavi: 50, khtYesil: 90, khtMavi: 70 };
+const VARSAYILAN_OZET_ESIK = asmTT.VARSAYILAN_OZET;
 
-// Görünen kısa etiket (uzun "KANSER ..." → kısalt)
-function _esikEtiket(k) {
-  return k
-    .replace('KANSER KOLOREKTAL TARAMASI', 'KOLOREKTAL TARAMASI')
-    .replace('KANSER MAMOGRAFİ TARAMASI',  'MAMOGRAFİ TARAMASI')
-    .replace('KANSER SERVİKS TARAMASI',    'SERVİKS TARAMASI');
-}
+// Sayfada görünen ad
+const ESIK_ADLARI = {
+  'HİPERTANSİYON TARAMASI':     'Hipertansiyon taraması',
+  'HİPERTANSİYON İZLEM':        'Hipertansiyon izlemi',
+  'DİYABET TARAMASI':           'Diyabet taraması',
+  'DİYABET İZLEMİ':             'Diyabet izlemi',
+  'KVR TARAMASI':               'Kardiyovasküler taraması',
+  'KVR İZLEMİ':                 'Kardiyovasküler izlemi',
+  'OBEZİTE TARAMASI':           'Obezite taraması',
+  'OBEZİTE İZLEMİ':             'Obezite izlemi',
+  'YAŞLI SAĞLIĞI İZLEMİ':       'Yaşlı sağlığı izlemi',
+  'KORONERARTER İZLEMİ':        'Koroner arter izlemi',
+  'İNME İZLEMİ':                'İnme izlemi',
+  'KRONİK BOBREK İZLEMİ':       'Kronik böbrek izlemi',
+  'KOAH İZLEMİ':                'KOAH izlemi',
+  'ASTIM İZLEMİ':               'Astım izlemi',
+  'OTİZM TARAMASI':             'Otizm taraması',
+  'KANSER KOLOREKTAL TARAMASI': 'Kolorektal taraması',
+  'KANSER MAMOGRAFİ TARAMASI':  'Mamografi taraması',
+  'KANSER SERVİKS TARAMASI':    'Serviks taraması',
+};
+const _esikEtiket = (k) => ESIK_ADLARI[k] || k;
 // Form id'lerinde Türkçe/■ boşluk sorun olmasın diye indeks bazlı id
 const _esikId = (i, k) => `esik-${i}-${k}`; // k = 'alt' | 'ust'
 
 const VARSAYILAN = {
   panelAcik:          true,
   panelGenislik:      360,
+  sinaKesinGun:       8,   // SINA verisi sonraki ayın bu gününde kesinleşir (1–10)
   sinaPanelAcik:      true,
   sinaPanelGenislik:  300,
   sinaSaati:          750, // gece yarısından dakika (12:30 öntanımlı)
   esikler:  JSON.parse(JSON.stringify(VARSAYILAN_ESIKLER)),
   ozetEsik: { ...VARSAYILAN_OZET_ESIK },
+  ttEsik:   { ...asmTT.VARSAYILAN },
 };
 
 function ayarlariYukle(cb) {
@@ -80,10 +97,11 @@ function ayarlariKaydet(ayarlar, cb) {
 function formaUygula(a) {
   document.getElementById('panel-acik').checked              = a.panelAcik;
   document.getElementById('panel-genislik').value            = a.panelGenislik;
-  document.getElementById('panel-genislik-val').textContent  = a.panelGenislik + 'px';
+  surguGoster('panel-genislik');
+  document.getElementById('sina-kesin-gun').value            = a.sinaKesinGun;
   document.getElementById('sina-panel-acik').checked         = a.sinaPanelAcik;
   document.getElementById('sina-panel-genislik').value       = a.sinaPanelGenislik;
-  document.getElementById('sina-panel-genislik-val').textContent = a.sinaPanelGenislik + 'px';
+  surguGoster('sina-panel-genislik');
   // sinaSaati "gece yarısından dakika" (HH*60+MM). Seçenek listesinde olmayan
   // değer geldiyse (bozuk storage / manuel müdahale) öntanımlıya (12:30=750) düş.
   {
@@ -92,28 +110,65 @@ function formaUygula(a) {
     if (GECERLI.indexOf(sv) === -1) sv = '750';
     document.getElementById('sina-saati').value = sv;
   }
-  esikTablosunuUygula(a.esikler || {}, a.ozetEsik || {});
+  esikleriUygula(a.esikler, a.ozetEsik, a.ttEsik);
 }
 
-// ── Eşik tablosu: DOM oluştur + değerleri yaz ────────────────
-function esikTablosunuUygula(esikler, ozet) {
-  const tablo = document.getElementById('esik-tablo');
-  if (tablo) {
-    tablo.innerHTML = ESIK_TURLER.map((k, i) => {
-      const e   = esikler[k] || VARSAYILAN_ESIKLER[k] || { alt: 70, ust: 90 };
-      const alt = Number(e.alt), ust = Number(e.ust);
-      return `<div class="esik-satir">
-        <span class="esik-ad">${_esikEtiket(k)}</span>
-        <input type="number" class="num-input esik-input" id="${_esikId(i,'alt')}" min="0" max="99"  value="${alt}">
-        <input type="number" class="num-input esik-input" id="${_esikId(i,'ust')}" min="1" max="100" value="${ust}">
-      </div>`;
-    }).join('');
-  }
-  const oe = Object.assign({}, VARSAYILAN_OZET_ESIK, ozet || {});
-  document.getElementById('ozet-hyp-yesil').value = oe.hypYesil;
-  document.getElementById('ozet-hyp-mavi').value  = oe.hypMavi;
-  document.getElementById('ozet-kht-yesil').value = oe.khtYesil;
-  document.getElementById('ozet-kht-mavi').value  = oe.khtMavi;
+// ── Panel genişliği sürgüsü ───────────────────────────────────
+function surguGoster(id) {
+  const el = document.getElementById(id);
+  document.getElementById(`${id}-val`).textContent = `${el.value}px`;
+  el.style.setProperty('--dolu', `${(el.value - el.min) / (el.max - el.min) * 100}%`);
+}
+
+// ── Hedef sınırları: satırları bir kez oluştur, sonra yalnız değer yaz ──
+const _esikSatiri = (ad, altId, ustId, ek = { min: 0, max: 100, step: 1 }) => `
+  <div class="esik-satir">
+    <span class="esik-ad">${ad}</span>
+    <span class="esik-cubuk"></span>
+    <input type="number" class="esik-input" id="${altId}" min="${ek.min}" max="${ek.max}" step="${ek.step}" aria-label="${ad}, alt sınır">
+    <input type="number" class="esik-input" id="${ustId}" min="${ek.min}" max="${ek.max}" step="${ek.step}" placeholder="${ek.bos || ''}" aria-label="${ad}, üst sınır">
+  </div>`;
+
+function esikSatirlariniOlustur() {
+  document.getElementById('esik-ozet').innerHTML =
+    _esikSatiri('KHT', 'ozet-kht-mavi', 'ozet-kht-yesil') +
+    _esikSatiri('HYP', 'ozet-hyp-mavi', 'ozet-hyp-yesil') +
+    _esikSatiri('TT hedef aralığı', 'tt-alt', 'tt-ust', { min: 0.9, max: 1.5, step: 0.01, bos: 'en çok' });
+  const grup = (taramaMi) => ESIK_TURLER
+    .map((k, i) => (k.endsWith('TARAMASI') === taramaMi ? _esikSatiri(_esikEtiket(k), _esikId(i, 'alt'), _esikId(i, 'ust')) : ''))
+    .join('');
+  document.getElementById('esik-tarama').innerHTML = grup(true);
+  document.getElementById('esik-izlem').innerHTML  = grup(false);
+  document.querySelectorAll('.esik-satir').forEach((satir) => satir.addEventListener('input', () => cubukBoya(satir)));
+}
+
+// Çubuk: alt sınıra kadar kırmızı, üst sınıra kadar mavi, sonrası yeşil
+function cubukBoya(satir) {
+  const [alt, ust] = satir.querySelectorAll('input');
+  const yer = (deger) => Math.min(100, Math.max(0, (deger - alt.min) / (alt.max - alt.min) * 100));
+  const a = yer(alt.value);
+  const u = ust.value === '' ? 96 : yer(ust.value); // boş TT üst sınırı: birimin en yüksek TT'si, çubuğun sonu
+  const cubuk = satir.querySelector('.esik-cubuk');
+  cubuk.style.setProperty('--alt', `${a}%`);
+  cubuk.style.setProperty('--ust', `${Math.max(a, u)}%`);
+}
+
+function esikleriUygula(esikler = {}, ozet = {}, ttEsik = {}) {
+  const yaz = (id, deger) => { document.getElementById(id).value = deger; };
+  ESIK_TURLER.forEach((k, i) => {
+    const e = esikler[k] || VARSAYILAN_ESIKLER[k];
+    yaz(_esikId(i, 'alt'), Number(e.alt));
+    yaz(_esikId(i, 'ust'), Number(e.ust));
+  });
+  const oe = { ...VARSAYILAN_OZET_ESIK, ...ozet };
+  yaz('ozet-hyp-yesil', oe.hypYesil);
+  yaz('ozet-hyp-mavi',  oe.hypMavi);
+  yaz('ozet-kht-yesil', oe.khtYesil);
+  yaz('ozet-kht-mavi',  oe.khtMavi);
+  const { alt, ust } = { ...asmTT.VARSAYILAN, ...ttEsik };
+  yaz('tt-alt', alt);
+  yaz('tt-ust', ust ?? '');
+  document.querySelectorAll('.esik-satir').forEach(cubukBoya);
 }
 
 // ── Formdan oku ──────────────────────────────────────────────
@@ -122,6 +177,7 @@ function formadanOku() {
   return {
     panelAcik:          document.getElementById('panel-acik').checked,
     panelGenislik:      parseInt(document.getElementById('panel-genislik').value, 10),
+    sinaKesinGun:       parseInt(document.getElementById('sina-kesin-gun').value, 10),
     sinaPanelAcik:      document.getElementById('sina-panel-acik').checked,
     sinaPanelGenislik:  parseInt(document.getElementById('sina-panel-genislik').value, 10),
     sinaSaati:          parseInt(document.getElementById('sina-saati').value, 10),
@@ -131,6 +187,10 @@ function formadanOku() {
       hypMavi:  parseInt(document.getElementById('ozet-hyp-mavi').value, 10),
       khtYesil: parseInt(document.getElementById('ozet-kht-yesil').value, 10),
       khtMavi:  parseInt(document.getElementById('ozet-kht-mavi').value, 10),
+    },
+    ttEsik: {
+      alt: parseFloat(document.getElementById('tt-alt').value),
+      ust: document.getElementById('tt-ust').value === '' ? null : parseFloat(document.getElementById('tt-ust').value),
     },
   };
 }
@@ -152,17 +212,18 @@ function esikTablosundanOku() {
 
 // ── Bildirim ─────────────────────────────────────────────────
 
+let _bildirimSuresi;
 function bildirimGoster(mesaj, renk) {
   const el = document.getElementById('bildirim');
   el.textContent = mesaj;
   // Renk varyantı — inline style yerine CSS class ile uygulanır (CSP uyumlu)
-  el.classList.remove('bildirim-hata', 'bildirim-uyari', 'bildirim-bilgi');
+  el.classList.remove('bildirim-hata', 'bildirim-uyari');
   if (renk === '#e74c3c')      el.classList.add('bildirim-hata');
   else if (renk === '#e67e22') el.classList.add('bildirim-uyari');
-  else if (renk === '#2980b9') el.classList.add('bildirim-bilgi');
   // renk yoksa veya tanınmıyorsa varsayılan yeşil (#27ae60) CSS'ten gelir
   el.classList.add('goster');
-  setTimeout(() => el.classList.remove('goster'), 2200);
+  clearTimeout(_bildirimSuresi); // sürüm yazısı bildirim bitince geri gelir
+  _bildirimSuresi = setTimeout(() => el.classList.remove('goster'), 2200);
 }
 
 // ── SINA bilgileri ────────────────────────────────────────────
@@ -196,6 +257,7 @@ function alarmiYenile(sinaSaati) {
 
 // ── Başlat ───────────────────────────────────────────────────
 
+esikSatirlariniOlustur();
 versiyonuGoster();
 sinaBilgisiYukle();
 
@@ -204,12 +266,12 @@ ayarlariYukle((a) => {
 });
 
 // Range canlı güncelle
-document.getElementById('panel-genislik').addEventListener('input', (e) => {
-  document.getElementById('panel-genislik-val').textContent = e.target.value + 'px';
-});
-document.getElementById('sina-panel-genislik').addEventListener('input', (e) => {
-  document.getElementById('sina-panel-genislik-val').textContent = e.target.value + 'px';
-});
+for (const id of ['panel-genislik', 'sina-panel-genislik'])
+  document.getElementById(id).addEventListener('input', () => surguGoster(id));
+
+// HYP sekmesine geç (açık değilse yeni aç) ve maaş simülasyonu
+document.getElementById('btn-hyp-git').addEventListener('click', () => chrome.runtime.sendMessage({ type: 'HYP_SEKME_AC' }));
+document.getElementById('btn-maas').addEventListener('click', () => chrome.runtime.sendMessage({ type: 'MAAS_AC' }));
 
 // Kaydet
 document.getElementById('btn-kaydet').addEventListener('click', () => {
@@ -226,7 +288,12 @@ document.getElementById('btn-kaydet').addEventListener('click', () => {
   const oz = yeni.ozetEsik;
   if ([oz.hypYesil, oz.hypMavi, oz.khtYesil, oz.khtMavi].some(v => isNaN(v) || v < 0 || v > 100) ||
       oz.hypMavi >= oz.hypYesil || oz.khtMavi >= oz.khtYesil) {
-    bildirimGoster('Özet eşikleri geçersiz — mavi < yeşil, 0–100 olmalı', '#e74c3c');
+    bildirimGoster('Özet eşikleri geçersiz — alt < üst, 0–100 olmalı', '#e74c3c');
+    return;
+  }
+  const { alt, ust } = yeni.ttEsik;
+  if (!(alt >= 0.9 && alt <= 1.5) || (ust !== null && !(ust > alt && ust <= 1.5))) {
+    bildirimGoster('TT hedef aralığı geçersiz: min. < maks., 0,90–1,50 olmalı', '#e74c3c');
     return;
   }
   ayarlariKaydet(yeni, () => {

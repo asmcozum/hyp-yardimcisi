@@ -202,6 +202,10 @@
 .sina-adim-tamam i { color: #27ae60; }
 .sina-adim-yok i, .sina-adim-yok b { color: #e74c3c; }
 
+/* ---------- Tek satırlık kart (nüfus) ---------- */
+.sina-kart-tek .sina-kart-baslik { margin-bottom: 0; }
+.sina-kart-tek .sina-progress-yuzde { white-space: nowrap; }
+
 /* ---------- Maaş verileri kartı (açılır) ---------- */
 #sina-maas-kart .sina-kart-baslik { cursor: pointer; margin-bottom: 0; }
 #sina-maas-kart .sina-kart-baslik:focus-visible { outline: 2px solid #2980b9; outline-offset: 4px; }

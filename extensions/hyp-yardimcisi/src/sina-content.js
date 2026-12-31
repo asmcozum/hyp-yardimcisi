@@ -10,8 +10,8 @@
 //   1. Hekim Ekranı yıl + ay süzgeciyle açılır
 //   2. Tablo, SINA'nın kendi yanıtından okunur; sunucunun bildirdiği satır sayısına ulaşılmadan geçilmez
 //   3. SINA'da o ayın kaydı yoksa → "kayıt yok" gösterilir, eksik sayılmaz, isteyen sekmeye dönülür
-//   4. Birlikte: otizm (Mayıs 2026 öncesinde yok) ve yalnız maaş sayfası istediyse
-//      nüfus, muayene, memnuniyet, aşı, izlemler (sina-maas.js)
+//   4. Birlikte: otizm (Mayıs 2026 öncesinde yok) ve birimlerin nüfusu (sina-maas.js).
+//      Muayene, memnuniyet, aşı ve izlemler yalnız maaş sayfası istediyse okunur
 // ============================================================
 
 (function () {
@@ -68,7 +68,7 @@
   let _otoAktif      = false;
   let _otizmSonuc    = null;
   // Çekimi HYP paneli ya da maaş sayfası istediyse talebi (kullanıcı bu panelden başlattıysa null).
-  // `maas` doluysa nüfus, muayene… de okunur. Tekrar Dene bu talebi yeniden açar; bitince isteyen sekmeye dönülür.
+  // `maas` doluysa muayene, memnuniyet, aşı, izlemler de okunur. Tekrar Dene bu talebi yeniden açar; bitince isteyen sekmeye dönülür.
   let _talep         = null;
 
   // Seçili ay/yıl (panelden)
@@ -212,8 +212,7 @@
   // ── Scraping Yardımcıları (orijinal) ─────────────────────
 
   function birimNumarasi(ad) {
-    const m = (ad + '').match(/\b(\d+)\s*nolu/i);
-    return m ? m[1] : (ad + '').toLowerCase().replace(/\s+/g, ' ').trim();
+    return asmOrtak.birimNo(ad) ?? (ad + '').toLowerCase().replace(/\s+/g, ' ').trim();
   }
 
   const _kacis = (s) => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -624,7 +623,7 @@
       }
       panelMesajGoster('⏳ Tablo bekleniyor...');
 
-      const ayYilStr = `${secYil}-${String(secAy + 1).padStart(2, '0')}`;
+      const ayYilStr = asmOrtak.ayAnahtari(secAy, secYil);
       // Otizm "Ay" filtresinin UYGULA'da set ettiği 3 parametre (372137 +
       // 372145 + yeni dbmfl). Değer: YYYY-MM.
       const ayFiltre = `${OTIZM_DONEM_WIDGET}=${ayYilStr}&${OTIZM_YAPILAN_WIDGET}=${ayYilStr}&${OTIZM_AY_WIDGET_YENI}=${ayYilStr}`;
@@ -656,6 +655,7 @@
       }
 
       if (kayitYok) {
+        if (hypMevzuat.otizmVar(secAy, secYil)) _otizmAdim = { ...OTIZM_SATIRI, ...KAYIT_YOK }; // hedef kaydı olmayan ayda okunmaz
         await _faz3Finalize({ birimOzet: [], toplamSatir: 0, beklenen: 0, kayitYok: true }, secAy, secYil, null, null, null);
         _otoAktif = false;
         return;
@@ -685,12 +685,11 @@
         .map(b => ({ bNo: String(b.bNo), ad: b.ad }));
       if (!birimler.length) birimler = [{ bNo: 'birim', ad: null }];
 
-      panelMesajGoster(birimler.length > 1
-        ? `🧩 Otizm — ${birimler.length} birim birlikte okunuyor...`
-        : '🧩 Otizm verisi okunuyor...');
-      // Maaş ekranları otizmi beklemez; sonucu _faz3Finalize alır
-      _otizmAdim = { ikon: '🧩', ad: 'Otizm', durum: 'okunuyor', deger: '' };
-      _maasSozu = maasVerisiOku(scrapeData, secAy, secYil).catch(maasHatasi);
+      const otizmMesaji = birimler.length > 1 ? `Otizm — ${birimler.length} birim birlikte okunuyor...` : 'Otizm verisi okunuyor...';
+      // Nüfus ve maaş ekranları otizmi beklemez; sonucu _faz3Finalize alır
+      _otizmAdim = { ...OTIZM_SATIRI, mesaj: otizmMesaji, durum: 'okunuyor', deger: '' };
+      cekimSatirlariGoster(scrapeData, bekleyenEkler());
+      _ekSozu = ekVeriOku(scrapeData, secAy, secYil).catch(ekHatasi);
       const okunan = await Promise.all(birimler.map(b =>
         erkenOtizm[b.ad] ?? otizmBirimOku(otizmPath, ayFiltre, b.ad, kodlar[b.ad])));
 
@@ -720,14 +719,15 @@
       }
 
       // Yedek yol: okunamayan birimler sayfa yenilenerek tek tek çekilir
-      const durum = { birimler: kalan, idx: 0, sonuclar, ayFiltre, maas: await _maasSozu };
+      const durum = { birimler: kalan, idx: 0, sonuclar, ayFiltre, ek: await _ekSozu };
       try {
         sessionStorage.setItem('_asm_sd', JSON.stringify(scrapeData));
         sessionStorage.setItem('_asm_otz_path', otizmPath);
         sessionStorage.setItem('_asm_otz', JSON.stringify(durum));
         sessionStorage.setItem('_asm_faz', JSON.stringify({ faz: 3, secAy, secYil, talep: _talep }));
       } catch(e) {}
-      panelMesajGoster('🧩 Otizm sayfasına geçiliyor...');
+      _otizmAdim = { ...OTIZM_SATIRI, ad: 'Otizm sayfasına geçiliyor...', durum: 'okunuyor', deger: '' };
+      cekimSatirlariGoster(scrapeData, okunanEkler(durum.ek));
       window.location.href = _otizmBirimUrl(otizmPath, kalan[0], ayFiltre);
 
     } catch (e) {
@@ -862,9 +862,8 @@
     return oku(null);
   }
 
-  // ── Maaş simülasyonu talebi: hedeflerden sonra kalan ekranlar ──
-  // HYP panelinden, bu panelden ve zamanlayıcıdan başlayan çekimde bu adım yoktur.
-  const birimNoSade = (s) => String(s ?? '').replace(/^0+/, '');
+  // ── Hedeflerden sonra kalan ekranlar ──────────────────────
+  // HYP panelinden, bu panelden ve zamanlayıcıdan başlayan çekimde yalnız nüfus, maaş sayfasınınkinde hepsi okunur.
 
   const arkaPlanaSor = (msg) => new Promise(r => {
     try { chrome.runtime.sendMessage(msg, y => r(chrome.runtime.lastError ? null : y)); } catch(e) { r(null); }
@@ -885,19 +884,51 @@
     } catch(e) { r([]); }
   });
 
-  let _maasSozu = null;     // Faz 2'de otizmle birlikte başlatılan maaş okuması
-  let _otizmAdim = null;    // maaş satırlarının üstündeki otizm satırı
-  let _adimlariCiz = null;  // satırları yeniden çizer (yalnız maaş okuması sürerken)
-  const maasHatasi = (e) => { console.warn('[SINA] Maaş okuması başarısız', e); return null; };
+  let _ekSozu = null;       // Faz 2'de otizmle birlikte başlatılan okuma: { maas } ya da { nufus }
+  let _otizmAdim = null;    // otizm satırı; o ayın otizm hedefi yoksa boş
+  let _adimlariCiz = null;  // satırları yeniden çizer (yalnız ek okuma sürerken)
+  const ekHatasi = (e) => { console.warn('[SINA] Nüfus / maaş okuması başarısız', e); return null; };
 
-  async function maasVerisiOku(scrapeData, secAy, secYil) {
-    const talep = _talep = await talepAl(secAy, secYil);
-    if (!talep?.maas) return null;
+  async function ekVeriOku(scrapeData, secAy, secYil) {
+    _talep = await talepAl(secAy, secYil);
+    return _talep?.maas ? { maas: await maasVerisiOku(_talep, scrapeData, secAy, secYil) }
+      : { nufus: await nufusOku(scrapeData, secAy, secYil) };
+  }
 
+  // birimler: { bNo: SINA'nın nüfus satırı }
+  const nufusSakla = (birimler, ay, yil) => arkaPlanaSor({ type: 'NUFUS_VERI_HAZIR', ay, yil,
+    birimler: Object.fromEntries(Object.entries(birimler).map(([no, v]) => [no, { nufus: asmSinaMaas.kisi(v), hukumlu: v.hukumlu }])) });
+
+  // HYP panelindeki TT üst sınırı için hedef tablosundaki her birimin o ayki nüfusu.
+  // Panelde nüfus satırı okunurken işlemi, bitince sonucu yazar.
+  // Dönen: { bNo: { durum, deger } }. Okunamadıysa ama o ay daha önce okunmuşsa eksik sayılmaz.
+  async function nufusOku(scrapeData, secAy, secYil) {
+    const birimler = (scrapeData?.birimOzet || []).filter(b => b?.ad);
+    if (!birimler.length) return null; // hedef kaydı yok: TT de yok
+    const satir = { ...nufusSatiri(), mesaj: 'Nüfus okunuyor...', durum: 'okunuyor', deger: '' };
+    _adimlariCiz = () => cekimSatirlariGoster(scrapeData, [satir]);
+    _adimlariCiz();
+    const okunan = await Promise.all(birimler.map(b => asmSinaMaas.oku(secAy, secYil, b.ad, () => {}, ['nufus'])));
+    const gelen = Object.fromEntries(birimler.map((b, i) => [b.bNo, okunan[i].nufus]).filter(([, v]) => v));
+    if (Object.keys(gelen).length) await nufusSakla(gelen, secAy, secYil);
+    const { birimNufus = {} } = await chrome.storage.local.get('birimNufus');
+    const donem = asmOrtak.ayAnahtari(secAy, secYil);
+    const sonuc = Object.fromEntries(birimler.map((b, i) => {
+      const onceki = birimNufus[asmOrtak.noSade(b.bNo)]?.aylar?.[donem]?.nufus;
+      return [b.bNo, gelen[b.bNo] ? { durum: 'tamam', deger: satir.yaz(gelen[b.bNo]) }
+        : onceki ? { durum: 'tamam', deger: `${onceki.toLocaleString('tr-TR')} kişi`, onceki: true }
+        : okunan[i].kayitYok.length ? KAYIT_YOK : { durum: 'yok', deger: 'okunamadı' }];
+    }));
+    Object.assign(satir, nufusOzeti(sonuc));
+    _adimlariCiz();
+    return sonuc;
+  }
+
+  async function maasVerisiOku(talep, scrapeData, secAy, secYil) {
     const hedefYok = !!scrapeData?.kayitYok;
     const birimler = hedefYok ? await kayitliBirimler() : scrapeData?.birimOzet || [];
-    const birim = birimler.find(b => birimNoSade(b.bNo) === birimNoSade(talep.maas.birimNo)) || (birimler.length === 1 ? birimler[0] : null);
-    const gonder = (ek) => { try { chrome.runtime.sendMessage({ type: 'MAAS_SINA_SONUC', istek: talep.maas.istek, ...ek }, () => { if (chrome.runtime.lastError) {} }); } catch(e) {} };
+    const birim = birimler.find(b => asmOrtak.noSade(b.bNo) === asmOrtak.noSade(talep.maas.birimNo)) || (birimler.length === 1 ? birimler[0] : null);
+    const gonder = (ek) => { try { chrome.runtime.sendMessage({ type: 'MAAS_SINA_SONUC', istek: talep.maas.istek, ay: secAy, yil: secYil, ...ek }, () => { if (chrome.runtime.lastError) {} }); } catch(e) {} };
     if (!birim) { gonder({ hata: hedefYok ? 'hedefYok' : 'birim' }); return null; }
 
     // Ekranlar aynı anda okunur; satırlar panelde yukarıdan aşağıya, sırası gelince dolar.
@@ -906,8 +937,7 @@
       const hazir = new Promise(r => { hazirla = r; });
       return { ...a, durum: 'bekliyor', deger: '', hazir, hazirla };
     });
-    const hedefler = { ikon: '🎯', ad: 'Hedefler', ...(hedefYok ? KAYIT_YOK : { durum: 'tamam', deger: `${scrapeData.toplamSatir} satır` }) };
-    const ciz = _adimlariCiz = () => panelAdimGoster([hedefler, ...(_otizmAdim ? [_otizmAdim] : []), ...adimlar]);
+    const ciz = _adimlariCiz = () => cekimSatirlariGoster(scrapeData, adimlar);
     let durdu = false;
     const gosterim = (async () => {
       adimlar[0].durum = 'okunuyor';
@@ -926,6 +956,7 @@
       const sonuc = await asmSinaMaas.oku(secAy, secYil, birim.ad, (okuma, v, kayitYok) =>
         adimlar.filter(a => a.okuma === okuma).forEach(a => a.hazirla({ v, kayitYok })));
       gonder({ birimNo: birim.bNo, sonuc, hedefYok });
+      if (sonuc.nufus) await nufusSakla({ [birim.bNo]: sonuc.nufus }, secAy, secYil);
       await gosterim;
     } finally { durdu = true; _adimlariCiz = null; }
     return { bNo: birim.bNo, adimlar: adimlar.map(({ ikon, ad, durum, deger }) => ({ ikon, ad, durum, deger })) };
@@ -949,10 +980,11 @@
       otizmMap = { [String(bOzet[0].bNo)]: otizmSonuc };
     }
 
-    const maas = await (_maasSozu ??= maasVerisiOku(scrapeData, secAy, secYil).catch(maasHatasi));
+    const ek = await (_ekSozu ??= ekVeriOku(scrapeData, secAy, secYil).catch(ekHatasi));
 
     const veri = {
-      maas,
+      maas: ek?.maas,
+      nufus: ek?.nufus,       // { bNo: { durum, deger } } | null
       birimOzet:    bOzet,
       ay:           secAy,
       yil:          secYil,
@@ -1000,7 +1032,9 @@
       if (!durum?.birimler?.length) { panelGuncelle('hata'); return; }
 
       const bu = durum.birimler[durum.idx];
-      panelMesajGoster(`🧩 Otizm — birim ${durum.idx + 1}/${durum.birimler.length} okunuyor...`);
+      const scrapeData = JSON.parse(sessionStorage.getItem('_asm_sd') || 'null');
+      _otizmAdim = { ...OTIZM_SATIRI, ad: `Otizm — birim ${durum.idx + 1}/${durum.birimler.length} okunuyor...`, durum: 'okunuyor', deger: '' };
+      cekimSatirlariGoster(scrapeData, okunanEkler(durum.ek));
       const kpi = await _otizmKpiOku(() => document);
       if (kpi) durum.sonuclar[bu.bNo] = kpi;
       else (durum.hatalar = durum.hatalar || []).push(bu.bNo);
@@ -1014,8 +1048,7 @@
         return;
       }
 
-      if (durum.maas) _maasSozu = Promise.resolve(durum.maas); // Faz 2'de okundu
-      const scrapeData = JSON.parse(sessionStorage.getItem('_asm_sd') || 'null');
+      if (durum.ek) _ekSozu = Promise.resolve(durum.ek); // Faz 2'de okundu
       for (const k of ['_asm_sd', '_asm_otz', '_asm_otz_path']) sessionStorage.removeItem(k);
       await _otizmBitir(scrapeData, secAy, secYil, durum.sonuclar, durum.hatalar || []);
     } catch (e) {
@@ -1067,16 +1100,39 @@
   }
 
   // ── Çekim satırları ───────────────────────────────────────
-  // Bütün satırlar baştan durur. Hedefler okunurken yapılan işlem (mesaj) o satırın adı yerine yazılır.
+  // Bütün satırlar baştan durur, sayacın toplamı değişmez: Hedefler, Otizm (o ayın hedefiyse), sonra nüfus ya da maaş satırları.
+  const OTIZM_SATIRI = { ikon: '🧩', ad: 'Otizm' };
+  const nufusSatiri = () => asmSinaMaas.SATIRLAR.find(a => a.okuma === 'nufus'); // sina-maas.js bu dosyadan sonra yüklenir
+  const ekSatirlari = (durum, deger) => (_talep?.maas ? asmSinaMaas.SATIRLAR : [nufusSatiri()]).map(a => ({ ...a, durum, deger }));
+  const bekleyenEkler = () => ekSatirlari('bekliyor', '');
+  // sonuc: { bNo: { durum, deger } }. Okunamayan birim varsa satırda o yazar.
+  function nufusOzeti(sonuc) {
+    const hepsi = Object.values(sonuc);
+    const { durum, deger } = hepsi.find(s => s.durum !== 'tamam') ?? { durum: 'tamam', deger: hepsi.map(s => s.deger).join(' + ') };
+    return { durum, deger };
+  }
+  // Yedek otizm yolunda: okuması bitmiş nüfus ya da maaş satırları
+  const okunanEkler = (ek) => ek?.maas?.adimlar ?? (ek?.nufus ? [{ ...nufusSatiri(), ...nufusOzeti(ek.nufus) }] : ekSatirlari('yok', 'okunamadı'));
+
+  // Hedef tablosu okunurken: yapılan işlem (mesaj) Hedefler satırının adı yerine yazılır
   function panelMesajGoster(mesaj) {
     panelAdimGoster([
       { ikon: '', ad: mesaj, durum: 'okunuyor', deger: '' },
-      ...(_talep?.maas ? asmSinaMaas.SATIRLAR.map(a => ({ ...a, durum: 'bekliyor', deger: '' })) : [])
+      ...(hypMevzuat.otizmVar(_secAy, _secYil) ? [{ ...OTIZM_SATIRI, durum: 'bekliyor', deger: '' }] : []),
+      ...bekleyenEkler()
     ]);
+  }
+
+  // Hedef tablosu okunduktan sonra. ekler: nüfus ya da maaş satırları
+  function cekimSatirlariGoster(scrapeData, ekler) {
+    const hedefler = { ikon: '🎯', ad: 'Hedefler', ...(scrapeData?.kayitYok ? KAYIT_YOK : { durum: 'tamam', deger: `${scrapeData?.toplamSatir ?? 0} satır` }) };
+    const adimlar = [hedefler, ...(_otizmAdim ? [_otizmAdim] : []), ...ekler];
+    panelAdimGoster(_talep?.maas ? adimlar : adimlar.map(a => a.durum === 'okunuyor' && a.mesaj ? { ...a, ad: a.mesaj } : a));
   }
 
   const ADIM_ISARET = { bekliyor: '', okunuyor: '', tamam: '✓', yok: '!', kayityok: '–' }; // ilk ikisinde daire, CSS'te
   const KAYIT_YOK = { durum: 'kayityok', deger: 'kayıt yok' }; // SINA'da yok: tekrar okumak işe yaramaz, eksik sayılmaz
+  const NUFUS_TON = { tamam: 'yesil', yok: 'kirmizi', kayityok: 'gri' };
   const _adimAdi = (a) => `${a.ikon} ${a.ad}`.trim();
 
   function _adimSatirlari(adimlar) {
@@ -1092,7 +1148,7 @@
     if (!body) return;
     const biten = adimlar.filter(a => a.durum !== 'bekliyor' && a.durum !== 'okunuyor').length;
     _headerAyarla('tema-yukleniyor', '⏬', 'SINA Taranıyor...',
-      adimlar.length > 1 ? `<span class="sina-satir-pill">${biten}/${adimlar.length}</span>` : '');
+      `<span class="sina-satir-pill">${biten}/${adimlar.length}</span>`);
     if (footer) footer.innerHTML = '';
 
     const liste = document.getElementById('sina-panel-adimlar');
@@ -1219,7 +1275,7 @@
     return btn;
   }
 
-  // Seçili ay/yıl için çekimi başlatan tuş. Hedefleri Çek yalnız hedef ve otizmi okur;
+  // Seçili ay/yıl için çekimi başlatan tuş. Hedefleri Çek yalnız hedef, otizm ve nüfusu okur;
   // Tekrar Dene, ilk çekimi isteyenin (HYP paneli, maaş sayfası) talebini yeniden açar.
   function _cekBtn(metin, ekstraClass, tekrar) {
     const btn = document.createElement('button');
@@ -1235,9 +1291,9 @@
     return btn;
   }
 
-  // Hedef satırı, otizm ya da maaş verisi okunamadı mı? (SINA'da kaydı olmayan veri eksik değildir.) Eksikse bu sekmede kalınır, Tekrar Dene çıkar.
-  function _eksikMi({ otizmHata, toplamSatir, beklenen, maas }) {
-    return !!otizmHata || toplamSatir < beklenen || !!maas?.adimlar.some(a => a.durum === 'yok');
+  // Hedef satırı, otizm, nüfus ya da maaş verisi okunamadı mı? (SINA'da kaydı olmayan veri eksik değildir.) Eksikse bu sekmede kalınır, Tekrar Dene çıkar.
+  function _eksikMi({ otizmHata, toplamSatir, beklenen, maas, nufus }) {
+    return !!otizmHata || toplamSatir < beklenen || [...(maas?.adimlar ?? []), ...Object.values(nufus ?? {})].some(a => a.durum === 'yok');
   }
 
   function panelGuncelle(durum, veri) {
@@ -1283,7 +1339,7 @@
 
     // ── Tamam (veri alındı) ────────────────────────────────
     if (durum === 'tamam') {
-      const { birimOzet, ay, yil, toplamSatir, beklenen, otizmBirimler, otizmHata, maas, hedefYok } = veri;
+      const { birimOzet, ay, yil, toplamSatir, beklenen, otizmBirimler, otizmHata, maas, nufus, hedefYok } = veri;
       const satirPill = toplamSatir > 0
         ? `<span class="sina-satir-pill">✓ ${toplamSatir}/${beklenen} satır</span>` : '';
 
@@ -1306,6 +1362,7 @@
       if (birimOzet && birimOzet.length > 0) {
         kartlar = birimOzet.map(b => {
           const o = oMap[String(b.bNo)] || null;
+          const nu = nufus?.[b.bNo];
           const oH = o ? (o.hedef   || 0) : 0;
           const oY = o ? (o.yapilan || 0) : 0;
           const hedef   = (b.hedef   || 0) + oH;   // PP + Otizm
@@ -1331,7 +1388,13 @@
               <span>✅ Yapılan: <b>${yapilan}</b></span>
               ${o ? `<span${o.kayitYok ? ' title="SINA\'da bu ay için otizm kaydı yok"' : ''}>🧩 Otizm: <b>${o.kayitYok ? 'yok' : `${oY}/${oH}`}</b></span>` : ''}
             </div>
-          </div>`;
+          </div>${nu ? `
+          <div class="sina-kart sina-kart-${renk} sina-kart-tek"${nu.onceki ? ' title="Şimdi okunamadı; bu ay daha önce okunan sayı."' : ''}>
+            <div class="sina-kart-baslik">
+              <span class="sina-kart-tur">${_kacis(b.bNo)} AHB Nüfus</span>
+              <span class="sina-progress-yuzde ${NUFUS_TON[nu.durum]}">${_kacis(nu.deger)} ${ADIM_ISARET[nu.durum]}</span>
+            </div>
+          </div>` : ''}`;
         }).join('');
       }
 

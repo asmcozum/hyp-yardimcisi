@@ -1,12 +1,12 @@
 // ============================================================
-// sina-maas.js — Maaş simülasyonu için SINA okumaları
+// sina-maas.js — Hedef ve otizm dışındaki SINA okumaları
 // Nüfus, muayene, memnuniyet, aşı ve izlem ekranları görünmez çerçevelerde,
 // filtreli adresle açılır; tıklama yapılmaz. Satır birim adına göre seçilir,
 // yıl/ay istenen ayla uyuşmuyorsa veri kullanılmaz.
 // Tablo, SINA'nın kendi yanıtından okunur (sina-interceptor.js): hücrelerin çizilmesi beklenmez,
 // satırların tamamı gelmeden sonuç kabul edilmez. Yanıt tanınmazsa ekrandaki tablo okunur.
-// sina-content.js, maaş sayfasından gelen talepte hedeflerden sonra çağırır.
-// Sonuç yalnız isteyen eklenti sayfasına döner, saklanmaz.
+// sina-content.js hedeflerden sonra çağırır: her çekimde yalnız nüfus, maaş sayfası istediyse hepsi okunur.
+// Birimin toplam nüfusu saklanır (TT sınırı için); öbürleri yalnız isteyen eklenti sayfasına döner.
 // ============================================================
 (() => {
   const KOK = 'https://sina.saglik.gov.tr/showcases/';
@@ -97,7 +97,7 @@
   const adet = (x) => (x === null ? 0 : sayi(x));
 
   function nufusOku(ay, yil, birimAd) {
-    const donem = `${yil}-${String(ay + 1).padStart(2, '0')}`;
+    const donem = asmOrtak.ayAnahtari(ay, yil);
     const url = `${NUFUS_EKRAN}?filters=312187=${adreste(birimAd)}%26312207=${donem}`;
     return cerceveOku(url, [birimAd, donem], (t) => {
       if (t.satirlar.length !== 1) return null;
@@ -196,8 +196,9 @@
   const oranYaz = (o) => o && (o.gereken ? `%${n(Math.floor(o.yapilan / o.gereken * 1000) / 10)} (${n(o.yapilan)}/${n(o.gereken)})` : 'hedef yok');
   const OKUMALAR = { nufus: nufusOku, muayene: muayeneOku, memnuniyet: memnuniyetOku, asi: asiOku, izlem: izlemOku };
   /** Panelde sırayla dolan satırlar. `okuma`: verinin geldiği ekran, `yaz`: okunan değerin özeti (o kalem eksikse boş). */
+  const kisi = (v) => Object.values(v).reduce((t, x) => t + x, 0);
   const SATIRLAR = [
-    { okuma: 'nufus', ikon: '👥', ad: 'Nüfus', yaz: (v) => `${n(Object.values(v).reduce((t, x) => t + x, 0))} kişi` },
+    { okuma: 'nufus', ikon: '👥', ad: 'Nüfus', yaz: (v) => `${n(kisi(v))} kişi` },
     { okuma: 'muayene', ikon: '🩺', ad: 'Muayene', yaz: (v) => `${n(v.muayeneSayisi)} / ${n(v.muayeneGunu)} gün` },
     { okuma: 'memnuniyet', ikon: '😊', ad: 'Memnuniyet', yaz: (v) => `%${n(v.oran)} (il %${n(v.il)})` },
     { okuma: 'asi', ikon: '💉', ad: 'Aşı', yaz: oranYaz },
@@ -206,11 +207,12 @@
     { okuma: 'izlem', ikon: '👶', ad: 'Bebek-çocuk izlem', yaz: (v) => oranYaz(v.bebekCocuk) },
   ];
 
-  /** Bütün ekranları birlikte okur; okunamayan bir kez daha denenir. `okundu(okuma, değer | null, kayitYok)` her ekran
+  /** İstenen ekranları birlikte okur (`okumalar` verilmezse hepsi); okunamayan bir kez daha denenir. `okundu(okuma, değer | null, kayitYok)` her ekran
    *  bitince çağrılır. SINA'da kaydı olmayanlar sonuçta `kayitYok` listesindedir. */
-  async function oku(ay, yil, birimAd, okundu) {
+  async function oku(ay, yil, birimAd, okundu, okumalar = Object.keys(OKUMALAR)) {
     const sonuc = { kayitYok: [] };
-    await Promise.all(Object.entries(OKUMALAR).map(async ([k, is]) => {
+    await Promise.all(okumalar.map(async (k) => {
+      const is = OKUMALAR[k];
       const v = await is(ay, yil, birimAd) ?? await is(ay, yil, birimAd);
       sonuc[k] = v === VERI_YOK ? null : v;
       if (v === VERI_YOK) sonuc.kayitYok.push(k);
@@ -219,5 +221,5 @@
     return sonuc;
   }
 
-  globalThis.asmSinaMaas = { SATIRLAR, oku };
+  globalThis.asmSinaMaas = { SATIRLAR, oku, kisi };
 })();

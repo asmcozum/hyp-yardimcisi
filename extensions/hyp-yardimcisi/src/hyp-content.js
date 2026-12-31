@@ -43,11 +43,12 @@
     'KANSER SERVİKS TARAMASI':    { alt: 50, ust: 90 },
     'OTİZM TARAMASI':             { alt: 40, ust: 90 },
   };
-  const VARSAYILAN_OZET_ESIK = { hypYesil: 80, hypMavi: 50, khtYesil: 90, khtMavi: 70 };
+  const VARSAYILAN_OZET_ESIK = asmTT.VARSAYILAN_OZET;
   const GENEL_ESIK = { alt: 70, ust: 90 }; // tabloda olmayan beklenmedik tür
 
   let _esikAyar     = { ...VARSAYILAN_ESIKLER };
   let _ozetEsikAyar = { ...VARSAYILAN_OZET_ESIK };
+  let _ttEsikAyar   = { ...asmTT.VARSAYILAN };
   let _sonVeri      = null; // ayar değişince yeniden render için
   let _sonPanelImza = '';   // perf: render imzası değişmediyse #asm-kartlar'ı yeniden kurma
 
@@ -65,6 +66,7 @@
         const a = (r && r.hypAyarlar) || {};
         _esikAyar     = { ...VARSAYILAN_ESIKLER,  ...(a.esikler  || {}) };
         _ozetEsikAyar = { ...VARSAYILAN_OZET_ESIK, ...(a.ozetEsik || {}) };
+        _ttEsikAyar   = { ...asmTT.VARSAYILAN, ...(a.ttEsik || {}) };
         if (cb) cb();
       });
     } catch (e) { if (cb) cb(); }
@@ -74,6 +76,7 @@
   // Ayar değişince paneli yeniden çiz (settings.html ayrı sekmede kaydeder)
   try {
     chrome.storage.onChanged.addListener((changes, area) => {
+      if (area === 'local' && changes.birimNufus && _sonVeri) veriYukle(true); // TT sınırı değişti
       if (area === 'local' && changes.hypAyarlar) {
         // Panel genişliği canlı uygula (sayfa yenilemeden)
         const yeni = changes.hypAyarlar.newValue;
@@ -81,7 +84,8 @@
           _panelGenislik = yeni.panelGenislik;
           _panelGenisligiUygula();
         }
-        _esikAyarlariYukle(() => { if (_sonVeri) panelGuncelle(_sonVeri); });
+        const kesinGunDegisti = yeni?.sinaKesinGun !== changes.hypAyarlar.oldValue?.sinaKesinGun; // arka plan yeniden hesaplar
+        _esikAyarlariYukle(() => { if (_sonVeri) kesinGunDegisti ? veriYukle(true) : panelGuncelle(_sonVeri); });
       }
     });
   } catch (e) { /* context invalidated */ }
@@ -121,7 +125,8 @@
     return { ay: _seciliAy, yil: _seciliYil };
   }
 
-  function aySeciciDoldur(birimNo) {
+  // ayKalsin: panelde açık olan ay listede varsa seçili kalır (yoksa bu ay seçilir)
+  function aySeciciDoldur(birimNo, ayKalsin = false) {
     const AY_ISIM = ['Ocak','Şubat','Mart','Nisan','Mayıs','Haziran',
                      'Temmuz','Ağustos','Eylül','Ekim','Kasım','Aralık'];
     chrome.runtime.sendMessage({ type: 'GET_SINA_AYLAR', birimNo: birimNo || null }, (resp) => {
@@ -153,6 +158,9 @@
         secici.appendChild(opt);
       }
 
+      const acik = ayKalsin && [...secici.options].find(o => o.value === `${_seciliYil}_${_seciliAy}`);
+      if (acik) acik.selected = true;
+
       const sel = secici.selectedOptions[0];
       _seciliAy  = parseInt(sel?.dataset.ay  ?? buAy,  10);
       _seciliYil = parseInt(sel?.dataset.yil ?? buYil, 10);
@@ -169,31 +177,39 @@
     return false;
   }
 
-  // ---- "Hedefleri Çek" ortak tetikleyici ----
-  // el: tıklanan buton veya link elementi
-  // varsayilanMetin: hata/başarı sonrası geri döneceği metin
-  function _hedefCekTetikle(el, varsayilanMetin) {
+  // Tuşun yazısı. metin verilmezse asıl yazısına (data-metin) döner; dönerli ok yalnız asıl yazıyla görünür.
+  function _tusYaz(tus, metin) {
+    (tus.querySelector('span') ?? tus).textContent = metin ?? tus.dataset.metin;
+    const ok = tus.querySelector('svg');
+    if (ok) ok.style.display = metin ? 'none' : '';
+  }
+
+  // ---- SINA çekim tuşları: alt çubuktaki ve veri yokken ortadaki ----
+  const SINA_TUSLARI = ['asm-sina-cek', 'asm-hedef-cek-btn'];
+  const _sinaTuslari = () => SINA_TUSLARI.map(id => document.getElementById(id)).filter(Boolean);
+
+  function _sinaTusuAc(tus, metin) {
+    delete tus.dataset.yukleniyor;
+    tus.style.pointerEvents = '';
+    _tusYaz(tus, metin);
+  }
+
+  // Panelde seçili ayı SINA'dan çeker
+  function _hedefCekTetikle(el) {
     if (el.dataset.yukleniyor || !_baglantiVar()) return;
     el.dataset.yukleniyor = '1';
-    el.textContent = '⏳ Yükleniyor...';
-    if (el.style) el.style.pointerEvents = 'none';
-    const ay = new Date().getMonth(), yil = new Date().getFullYear();
+    _tusYaz(el, '⏳ Yükleniyor...');
+    el.style.pointerEvents = 'none';
+    const { ay, yil } = seciliAyGetir();
     chrome.runtime.sendMessage({ type: 'SINA_HEDEF_CEK', ay, yil }, (resp) => {
       if (chrome.runtime.lastError || !resp?.ok) {
-        el.textContent = '⚠️ Bağlanamadı';
-        setTimeout(() => {
-          el.textContent = varsayilanMetin;
-          if (el.style) el.style.pointerEvents = '';
-          delete el.dataset.yukleniyor;
-        }, 3000);
+        _tusYaz(el, '⚠️ Bağlanamadı');
+        setTimeout(() => _sinaTusuAc(el), 3000);
       }
       // Başarıda SINA_GUNCELLENDI gelince element sıfırlanır. Veri gelmezse
       // (ör. SINA'ya giriş yapılmadı) tuş 5 dakika sonra yeniden açılır.
       else setTimeout(() => {
-        if (!el.dataset.yukleniyor) return;
-        delete el.dataset.yukleniyor;
-        el.textContent = varsayilanMetin;
-        if (el.style) el.style.pointerEvents = '';
+        if (el.dataset.yukleniyor) _sinaTusuAc(el);
       }, 5 * 60 * 1000);
     });
   }
@@ -201,7 +217,7 @@
   // HYP "Takip İşlemi İstatistikleri" sekmesi (PrimeNG p-tab)
   const ISTAT_SEKME = 'p-tab[id$="_tab_5"]';
 
-  // ── Yenile = HYP'nin GERÇEK istatistik sekmesi ──────────────
+  // ── "HYP verisi güncelle" (kodda Yenile) = HYP'nin GERÇEK istatistik sekmesi ──────────────
   // Fare Yenile tuşuna gelince sekme (DOM'da yerinden ayrılmadan, yalnız CSS
   // ile) tuşun üstüne görünmez oturur; kullanıcının tıklaması doğrudan sekmeye
   // gider. Sentetik tıklama yok. Fare uzaklaşınca sekme eski haline döner.
@@ -213,7 +229,6 @@
   // istatistik sekmesine) basınca panel her zamanki gibi güncellenir ve maaş
   // sayfasına dönülür.
   let _rehber = null; // { birimNo, basildi, sekmeAcikti, iv, isik, kutu }
-  const _noSade = (s) => String(s || '').replace(/^0+/, '');
 
   function _rehberBaslat(birimNo) {
     _rehberKapat();
@@ -269,10 +284,10 @@
 
     let yazi, isaretle = false;
     if (_rehber.basildi) yazi = '⏳ İstatistikler okunuyor, birazdan maaş sayfasına dönülecek…';
-    else if (!btn || btn.style.display === 'none') yazi = 'HYP\'ye giriş yapın; sonra Yenile tuşu işaretlenecek.';
-    else if (birimNo && secili && _noSade(secili) !== _noSade(birimNo)) yazi = `Önce "Seçili Kurum" listesinden ${birimNo} nolu birimi seçin.`;
-    else if (!document.querySelector(ISTAT_SEKME)) yazi = 'Yenile tuşu ana sayfada çalışır; HYP ana sayfasına dönün.';
-    else { yazi = '👇 Yapılanları güncellemek için "Yenile" tuşuna basın.'; isaretle = true; }
+    else if (!btn || btn.style.display === 'none') yazi = 'HYP\'ye giriş yapın; sonra "HYP verisi güncelle" tuşu işaretlenecek.';
+    else if (birimNo && secili && asmOrtak.noSade(secili) !== asmOrtak.noSade(birimNo)) yazi = `Önce "Seçili Kurum" listesinden ${birimNo} nolu birimi seçin.`;
+    else if (!document.querySelector(ISTAT_SEKME)) yazi = '"HYP verisi güncelle" tuşu ana sayfada çalışır; HYP ana sayfasına dönün.';
+    else { yazi = '👇 Yapılanları güncellemek için "HYP verisi güncelle" tuşuna basın.'; isaretle = true; }
 
     if (metin.textContent !== yazi) metin.textContent = yazi;
     isik.style.display = isaretle ? 'block' : 'none';
@@ -322,7 +337,7 @@
       overflow: 'hidden', opacity: '0', 'z-index': '2147483647', cursor: 'pointer',
     };
     for (const [k, v] of Object.entries(css)) sekme.style.setProperty(k, v, 'important');
-    sekme.title = 'Yenile';
+    sekme.title = 'HYP verisi güncelle';
     btn.style.background = '#e8e8e8';
     sekme.addEventListener('click', tikla);
     document.addEventListener('mousemove', izle, true);
@@ -332,7 +347,7 @@
   async function _istatistikBekleVeYenile(btn) {
     const bekle = (ms) => new Promise(r => setTimeout(r, ms));
     if (_rehber) _rehber.basildi = true;
-    btn.textContent = '⏳ Yükleniyor';
+    _tusYaz(btn, '⏳ Yükleniyor');
     let onceki = '';
     for (let i = 0; i < 30; i++) {
       await bekle(500);
@@ -342,7 +357,7 @@
       onceki = imza;
     }
     for (let i = 0; i < 10 && veriYukleniyor; i++) await bekle(500);
-    btn.textContent = '↻ Yenile';
+    _tusYaz(btn);
     veriYukle(true);
   }
 
@@ -398,16 +413,16 @@
       'p-select[optionlabel="OrganizationName"] .p-select-label'
     );
     if (label) {
-      const m = label.textContent.match(/\b(\d+)\s*nolu/i);
-      if (m) return m[1];
+      const no = asmOrtak.birimNo(label.textContent);
+      if (no) return no;
     }
     // Alternatif: aria-label
     const input = document.querySelector(
       'p-select[optionlabel="OrganizationName"] [aria-label]'
     );
     if (input) {
-      const m = input.getAttribute('aria-label').match(/\b(\d+)\s*nolu/i);
-      if (m) return m[1];
+      const no = asmOrtak.birimNo(input.getAttribute('aria-label'));
+      if (no) return no;
     }
     return null;
   }
@@ -418,14 +433,14 @@
     const aktif = seciliBirimNo();
     if (!aktif) return;
     const secenekler = [...document.querySelectorAll('.p-select-overlay [role="option"]')]
-      .map(e => e.textContent.trim()).filter(ad => /\d+\s*nolu/i.test(ad));
+      .map(e => e.textContent.trim()).filter(ad => asmOrtak.birimNo(ad));
     const adlar = [...secenekler,
       document.querySelector('p-select[optionlabel="OrganizationName"] .p-select-label')?.textContent.trim() || ''];
     try {
       chrome.storage.local.get('hypBirim', ({ hypBirim }) => {
         const liste = secenekler.length ? {} : { ...hypBirim?.liste }; // açık liste tamdır, eskisinin yerine geçer
         for (const ad of adlar) {
-          const no = ad.match(/\b(\d+)\s*nolu/i)?.[1];
+          const no = asmOrtak.birimNo(ad);
           if (no) liste[no] = ad;
         }
         const yeni = { aktif, liste };
@@ -551,6 +566,7 @@
     document.body.appendChild(header);
 
     // ── Ana panel — header DIŞARIDA, body üstten başlar ──────
+    const DONERLI_OK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7"/></svg>';
     const panel = document.createElement('div');
     panel.id = 'asm-tarama-panel';
     panel.innerHTML = `
@@ -567,14 +583,13 @@
         <div id="asm-panel-hata" style="display:none" class="asm-hata">
           <span class="asm-hata-ikon">📋</span>
           <span class="asm-hata-mesaj">SINA verisi yok</span>
-          <a id="asm-hedef-cek-btn" class="asm-hata-btn" href="#">
-            Hedefleri Çek →
-          </a>
+          <a id="asm-hedef-cek-btn" class="asm-hata-btn" href="#" data-metin="Hedefleri Çek →">Hedefleri Çek →</a>
         </div>
       </div>
       <div id="asm-panel-footer">
         <select id="asm-ay-secici" title="Ay seç"></select>
-        <button id="asm-panel-yenile" style="display:none">↻ Yenile</button>
+        <button id="asm-sina-cek" class="asm-alt-tus" style="display:none" title="Seçili ayın hedeflerini SINA'dan çeker" data-metin="SİNA verisi çek"><span>SİNA verisi çek</span>${DONERLI_OK}</button>
+        <button id="asm-panel-yenile" class="asm-alt-tus" style="display:none" data-metin="HYP verisi güncelle"><span>HYP verisi güncelle</span>${DONERLI_OK}</button>
       </div>`;
     document.body.appendChild(panel);
 
@@ -686,10 +701,10 @@
       veriYukle(true);
     });
 
-    // "Hedefleri Çek →" hata panel butonu — SINA sekmesi açar/bulur, scrape tetikler
-    document.getElementById('asm-hedef-cek-btn').addEventListener('click', (e) => {
+    // SINA sekmesini açar ya da bulur, seçili ayın çekimini başlatır
+    for (const tus of _sinaTuslari()) tus.addEventListener('click', (e) => {
       e.preventDefault();
-      _hedefCekTetikle(document.getElementById('asm-hedef-cek-btn'), 'Hedefleri Çek →');
+      _hedefCekTetikle(tus);
     });
 
     // Ay seçici — listener bir kez bağlanır, aySeciciDoldur yalnızca option'ları doldurur
@@ -748,12 +763,57 @@
     })(30);
   }
 
+  // Kanser taramalarında yapılan her zaman SINA'dan gelir: HYP istatistik sayfasındaki değer kullanılmaz.
+  // Diğerlerinde HYP değeri, yoksa SINA değeri. Özet, kartlar ve TT aynı değeri kullanır.
+  const HYP_OLMAYAN = new Set(['KANSER MAMOGRAFİ TARAMASI','KANSER SERVİKS TARAMASI','KANSER KOLOREKTAL TARAMASI']);
+  const _hamYapilan = (tur, h, hyp_veri) => (!HYP_OLMAYAN.has(tur) && hyp_veri[tur]) || h.sinaDaYapilan || 0;
+
+  // ---- Tarama-takip katsayısı: { tt, tavan, nufus } ya da null ----
+  function _ttGetir(veri, birimNo) {
+    const kriterler = {};
+    for (const [tur, h] of Object.entries(veri.gunlukHedefler)) {
+      if (tur === 'OTİZM TARAMASI') continue; // aşağıda ayrıca eklenir
+      kriterler[tur] = { gereken: h.aylikHedef || 0, yapilan: _hamYapilan(tur, h, veri.hyp_yapilan), devir: h.devir || 0 };
+    }
+    if (veri.otizm) kriterler['OTİZM TARAMASI'] = { gereken: veri.otizm.hedef || 0, yapilan: veri.otizm.yapilan || 0 };
+    return new Promise((resolve) => {
+      setTimeout(() => resolve(null), 4000);
+      chrome.runtime.sendMessage({ type: 'TT_HESAPLA', birimNo, ay: veri.sinaAy, yil: veri.sinaYil, kriterler },
+        (y) => resolve(chrome.runtime.lastError ? null : y));
+    });
+  }
+
+  function _ttKutusu(veri) {
+    const t = veri.tt;
+    if (!t) return `<div class="asm-ozet-kutu"><div class="asm-ozet-sayi">-</div><div class="asm-ozet-etiket">TT</div></div>`;
+    const m = asmTT.metin(t.tt, t.tavan);
+    // Seçili ayın nüfusu hedeflerle birlikte SINA'dan çekilir; çekilmediyse kutuda "nüfus?" yazar
+    const ayi = asmOrtak.ayAnahtari(veri.sinaAy, veri.sinaYil), guncel = t.nufusDonem === ayi;
+    const ayYaz = (d) => new Date(d + '-01T00:00').toLocaleDateString('tr-TR', { month: 'long', year: 'numeric' });
+    const aciklama = [
+      `${asmTT.tam(t.tt)} / ${asmTT.tam(t.tavan)}`,
+      `Hesaplanan TT / alınabilecek en yüksek TT`,
+      t.nufus ? `Birim nüfusu: ${t.nufus.toLocaleString('tr-TR')} (${ayYaz(t.nufusDonem)})`
+        : 'Birim nüfusu bilinmiyor: üst sınır nüfusa bakılmadan gösteriliyor.',
+      guncel ? '' : `${ayYaz(ayi)} nüfusu henüz okunmamış. ${veri.sinaKesin ? 'SINA panelinden' : 'SINA verisi'} çekilince birlikte okunur.`,
+      veri.otizmVar && !veri.otizm ? 'Otizm verisi yok, hesaba katılmadı.' : '',
+    ].filter(Boolean).join('\n');
+    return `
+      <div class="asm-ozet-kutu asm-ozet-${asmTT.renk(t.tt, t.tavan, _ttEsikAyar)}" title="${_kacis(aciklama)}">
+        <div class="asm-ozet-sayi asm-ozet-tt">${m.tt}<small> / ${m.tavan}</small></div>
+        <div class="asm-ozet-etiket">TT${guncel ? '' : ' <span>(nüfus?)</span>'}</div>
+      </div>`;
+  }
+
   // ---- Panel içeriğini güncelle ----
   function panelGuncelle(veri) {
     const yukEl  = document.getElementById('asm-panel-yukleniyor');
     const icerik = document.getElementById('asm-panel-icerik');
     const hata   = document.getElementById('asm-panel-hata');
     if (!yukEl) return;
+
+    // Veri yoksa ortadaki "Hedefleri Çek" tuşu yeter; kesinleşmiş ay yeniden çekilmez
+    document.getElementById('asm-sina-cek').style.display = veri?.ok && !veri.sinaKesin ? '' : 'none';
 
     if (!veri || !veri.ok) {
       yukEl.style.display  = 'none';
@@ -774,8 +834,8 @@
     try {
       const _imza = JSON.stringify([
         veri.gunlukHedefler, veri.hyp_yapilan, veri.otizm,
-        veri.mevcutAyMi, veri.sinaGuncelleme, veri.hypGuncelleme,
-        _esikAyar, _ozetEsikAyar, _seciliAy, _seciliYil
+        veri.mevcutAyMi, veri.sinaGuncelleme, veri.sinaKesin, veri.hypGuncelleme,
+        veri.tt, _esikAyar, _ozetEsikAyar, _ttEsikAyar, _seciliAy, _seciliYil
       ]);
       if (_imza === _sonPanelImza) return;
       _sonPanelImza = _imza;
@@ -808,11 +868,7 @@
     // Genel HYP yüzdesi (tüm programlar)
     let toplamYapilan = 0, toplamHedef = 0;
 
-    // Kanser taramalarında yapılan her zaman SINA'dan gelir: HYP istatistik sayfasındaki değer kullanılmaz.
-    // Diğerlerinde HYP değeri, yoksa SINA değeri. Özet ve kartlar aynı değeri kullanır.
-    const HYP_OLMAYAN = new Set(['KANSER MAMOGRAFİ TARAMASI','KANSER SERVİKS TARAMASI','KANSER KOLOREKTAL TARAMASI']);
-    const yapilanBul = (tur, h) => _devirliYapilan(
-      (!HYP_OLMAYAN.has(tur) && hyp_veri[tur]) || h.sinaDaYapilan || 0, h.aylikHedef || 0, h.devir || 0);
+    const yapilanBul = (tur, h) => _devirliYapilan(_hamYapilan(tur, h, hyp_veri), h.aylikHedef || 0, h.devir || 0);
 
     for (const [tur, h] of Object.entries(hedefler)) {
       if (tur === 'OTİZM TARAMASI') continue; // aşağıda ayrıca eklenir
@@ -841,24 +897,20 @@
       ? Math.min(100, Math.round((khtYapilan / khtHedef) * 100)) : 0;
     const hypYuzde = toplamHedef > 0
       ? Math.min(100, Math.round((toplamYapilan / toplamHedef) * 100)) : 0;
-    const ilk = Object.values(hedefler)[0];
 
     const _oe = _ozetEsikAyar;
-    const hypRenk = hypYuzde >= _oe.hypYesil ? 'asm-ozet-yesil' : hypYuzde >= _oe.hypMavi ? 'asm-ozet-mavi' : 'asm-ozet-kirmizi';
-    const khtRenk = khtYuzde >= _oe.khtYesil ? 'asm-ozet-yesil' : khtYuzde >= _oe.khtMavi ? 'asm-ozet-mavi' : 'asm-ozet-kirmizi';
+    const hypRenk = 'asm-ozet-' + asmTT.yuzdeRenk(hypYuzde, _oe.hypYesil, _oe.hypMavi);
+    const khtRenk = 'asm-ozet-' + asmTT.yuzdeRenk(khtYuzde, _oe.khtYesil, _oe.khtMavi);
 
     document.getElementById('asm-ozet').innerHTML = `
-      <div class="asm-ozet-kutu ${hypRenk}">
-        <div class="asm-ozet-sayi">%${hypYuzde}</div>
-        <div class="asm-ozet-etiket">HYP</div>
-      </div>
-      <div class="asm-ozet-kutu">
-        <div class="asm-ozet-sayi">${ilk?.kalanIsGunu ?? '-'}</div>
-        <div class="asm-ozet-etiket">Kalan İş Günü</div>
-      </div>
       <div class="asm-ozet-kutu ${khtRenk}">
         <div class="asm-ozet-sayi">%${khtYuzde}</div>
         <div class="asm-ozet-etiket">KHT</div>
+      </div>
+      ${_ttKutusu(veri)}
+      <div class="asm-ozet-kutu ${hypRenk}">
+        <div class="asm-ozet-sayi">%${hypYuzde}</div>
+        <div class="asm-ozet-etiket">HYP</div>
       </div>`;
 
     // Kaynak bilgisi
@@ -866,9 +918,10 @@
     const zaman    = veri.hypGuncelleme
       ? new Date(veri.hypGuncelleme).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })
       : null;
+    // "2026-12-28 02:05" → "28.12.2026 02:05"; başka biçim olduğu gibi yazılır
+    const sinaZaman = String(veri.sinaGuncelleme || '—').replace(/^(\d{4})-(\d{2})-(\d{2})/, '$3.$2.$1');
     document.getElementById('asm-kaynak-bilgi').innerHTML =
-      `📡 SINA: ${_kacis(veri.sinaGuncelleme || '—')}` +
-      (hypVarMi && zaman ? ` | 📊 HYP: ${zaman}` : '');
+      `<span>SINA <b>${_kacis(sinaZaman)}</b>${hypVarMi && zaman ? ` · HYP <b>${zaman}</b>` : ''}</span>`;
 
     // Kartlar — günlük değil, aylık yüzde bazlı.
     // M5: appendChild 17× yerine DocumentFragment ile tek pass.
@@ -878,6 +931,28 @@
     const kartFrag  = document.createDocumentFragment();
     let _kanserAyracEklendi = false;
     let _otizmKartEklendi   = false;
+
+    // Kartın içi: üstte ad ve rozet, altta sayılar ve yüzde; çubuk kartın alt kenarındadır
+    // Adın son sözcüğü (TARAMASI, İZLEMİ) ikinci satıra, sayıların soluna yazılır
+    const _kartIci = (ad, rozet, renk, yuzde, yapilan, hedef) => {
+      const son = ad.lastIndexOf(' ');
+      return `
+        <div class="asm-kart-baslik">
+          <span class="asm-kart-tur">${_kacis(ad.slice(0, Math.max(son, 0)))}</span>
+          <span class="asm-kart-rozet ${renk}">${rozet}</span>
+        </div>
+        <div class="asm-kart-detay">
+          <span class="asm-kart-tur">${_kacis(ad.slice(son + 1))}</span>
+          <span class="asm-kart-sayilar">
+            <b>${yapilan}</b><span>yapılan</span>
+            <b>${hedef}</b><span>hedef</span>
+            <span class="asm-progress-yuzde ${renk}">%${yuzde}</span>
+          </span>
+        </div>
+        <div class="asm-progress-bar">
+          <div class="asm-progress-dolu ${renk}" style="width:${yuzde}%"></div>
+        </div>`;
+    };
 
     // Otizm Tarama kartı oluşturucu (kanserden önce veya en sona eklenir)
     function _otizmKartEkle() {
@@ -899,22 +974,8 @@
       const oKart = document.createElement('div');
       oKart.className = `asm-kart ${oBorder}`;
       oKart.style.background = hexToRgba('#6d4c8e', 0.07);
-      oKart.innerHTML = `
-        <div class="asm-kart-baslik">
-          <span class="asm-kart-tur" style="color:#6d4c8e">OTİZM TARAMASI</span>
-          <span class="asm-kart-rozet ${oRenk}">${oRozet}</span>
-        </div>
-        <div class="asm-progress-wrap">
-          <div class="asm-progress-bar">
-            <div class="asm-progress-dolu ${oRenk}" style="width:${oYuzde}%"></div>
-          </div>
-          <span class="asm-progress-yuzde ${oRenk}">%${oYuzde}</span>
-        </div>
-        <div class="asm-kart-detay">
-          <span>📊 Hedef: <b>${oHedef}</b></span>
-          <span>✅ Yapılan: <b>${oYap}</b></span>
-          <span>📋 Kalan: <b>${Math.max(0, oHedef - oYap)}</b></span>
-        </div>`;
+      oKart.innerHTML = _kartIci('OTİZM TARAMASI', oRozet, oRenk, oYuzde, oYap, oHedef);
+      oKart.style.setProperty('--kart-ad', '#6d4c8e');
       kartFrag.appendChild(oKart);
     }
 
@@ -976,28 +1037,15 @@
         rozetMetin = `Kalan min.(%${esik.alt}): ${Math.max(0, kalanAlt)}`;
       }
 
-      // SINA-only ayraç + Otizm kartı (ayraçtan SONRA, mamografi'den ÖNCE)
+      // SINA-only ayraç (ay kesinleşmediyse) + Otizm kartı (ayraçtan SONRA, mamografi'den ÖNCE)
       if (HYP_OLMAYAN.has(tur) && !_kanserAyracEklendi) {
-        const ayrac = document.createElement('div');
-        ayrac.className = 'asm-sina-only-ayrac';
-        // "Hedefleri çek" linki yalnızca mevcut ay/yıl seçiliyse göster
-        const _simdi = new Date();
-        const _buAy  = _simdi.getMonth();
-        const _buYil = _simdi.getFullYear();
-        const _cekLinkHTML = (_seciliAy === _buAy && _seciliYil === _buYil)
-          ? ' <a id="asm-hedef-cek-link" href="#" style="color:#2980b9;text-decoration:underline;cursor:pointer;font-weight:600">Hedefleri çek →</a>'
-          : '';
-        ayrac.innerHTML = `<span class="asm-sina-only-uyari">⚠️ ${veri.otizmVar === false ? 'Kanser' : 'Otizm ve Kanser'} hedefleri yalnızca SINA'dan veri çekildiğinde güncellenir.${_cekLinkHTML}</span>`;
-        kartFrag.appendChild(ayrac);
-        _kanserAyracEklendi = true;
-        // Tıklama işleyicisi — yalnızca link eklendiyse
-        const _cekLink = ayrac.querySelector('#asm-hedef-cek-link');
-        if (_cekLink) {
-          _cekLink.addEventListener('click', (e) => {
-            e.preventDefault();
-            _hedefCekTetikle(_cekLink, 'Hedefleri çek →');
-          });
+        if (!veri.sinaKesin) {
+          const ayrac = document.createElement('div');
+          ayrac.className = 'asm-sina-only-ayrac';
+          ayrac.innerHTML = `<span class="asm-sina-only-uyari">⚠️ ${veri.otizmVar === false ? 'Kanser' : 'Otizm ve Kanser'} hedefleri yalnızca SINA'dan veri çekildiğinde güncellenir.</span>`;
+          kartFrag.appendChild(ayrac);
         }
+        _kanserAyracEklendi = true;
         // Otizm: ayraçtan hemen sonra (mamografi'nin üstünde) — SINA'dan veri
         _otizmKartEkle();
       }
@@ -1005,30 +1053,14 @@
       const kart = document.createElement('div');
       // border-left rengi progress bar rengiyle aynı olmalı
       const borderSinif = tamam ? 'asm-kart-tamam' : (renk === 'mavi' ? 'asm-kart-mavi' : 'asm-kart-devam');
-      kart.className = `asm-kart ${borderSinif}`;
-      kart.innerHTML = `
-        <div class="asm-kart-baslik">
-          <span class="asm-kart-tur">${_kacis(turKisalt(tur))}</span>
-          <span class="asm-kart-rozet ${renk}">${rozetMetin}</span>
-        </div>
-        <div class="asm-progress-wrap">
-          <div class="asm-progress-bar">
-            <div class="asm-progress-dolu ${renk}" style="width:${yuzde}%"></div>
-          </div>
-          <span class="asm-progress-yuzde ${renk}">%${yuzde}</span>
-        </div>
-        <div class="asm-kart-detay">
-          <span>📊 Hedef: <b>${h.aylikHedef}</b></span>
-          <span>✅ Yapılan: <b>${yapilan}</b></span>
-          <span>📋 Kalan: <b>${Math.max(0, h.aylikHedef - yapilan)}</b></span>
-        </div>`;
+      kart.className = `asm-kart ${borderSinif}${tur.startsWith('KVR ') ? ' asm-kart-uzun-ad' : ''}`;
+      kart.innerHTML = _kartIci(turKisalt(tur), rozetMetin, renk, yuzde, yapilan, h.aylikHedef);
 
       // Hastalığa özgü renk uygula — başlık metni + kart arkaplanı
       const _hr = HASTALIK_RENK[tur];
       if (_hr) {
         kart.style.background = hexToRgba(_hr, 0.07);
-        const turEl = kart.querySelector('.asm-kart-tur');
-        if (turEl) turEl.style.color = HYP_OLMAYAN.has(tur) ? '#2c3e50' : _hr;
+        if (!HYP_OLMAYAN.has(tur)) kart.style.setProperty('--kart-ad', _hr);
       }
 
       kartFrag.appendChild(kart);
@@ -1197,12 +1229,13 @@
         }
 
         birlesik = { ...birlesik, gunlukHedefler: g, hyp_yapilan, hypGuncelleme: _hypOkumaZamani[birimNo] || null };
+        birlesik.tt = await _ttGetir(birlesik, birlesik.birimNo || birimNo);
       }
 
       panelGuncelle(birlesik);
       sonVeriZamani  = Date.now();
       if (_rehber?.basildi) {
-        const istenen = !_rehber.birimNo || _noSade(birimNo) === _noSade(_rehber.birimNo);
+        const istenen = !_rehber.birimNo || asmOrtak.noSade(birimNo) === asmOrtak.noSade(_rehber.birimNo);
         if (hypVeriGeldi && istenen) _rehberBitir();
         else _rehber.basildi = false; // okunamadı: tuş yeniden işaretlenir
       }
@@ -1216,7 +1249,8 @@
     return tur
       .replace('KANSER KOLOREKTAL TARAMASI', 'KOLOREKTAL TARAMASI')
       .replace('KANSER MAMOGRAFİ TARAMASI',  'MAMOGRAFİ TARAMASI')
-      .replace('KANSER SERVİKS TARAMASI',    'SERVİKS TARAMASI');
+      .replace('KANSER SERVİKS TARAMASI',    'SERVİKS TARAMASI')
+      .replace(/^KVR /, 'KARDİYOVASKÜLER ');
   }
 
   // ---- Başlat ----
@@ -1258,31 +1292,19 @@
     }
     if (msg.type === 'SINA_KAYIT_YOK') {
       // SINA'da bu ayın hedefi yok: tuş bunu yazar, sonra yeniden açılır
-      for (const [id, metin] of [['asm-hedef-cek-link', 'Hedefleri çek →'], ['asm-hedef-cek-btn', 'Hedefleri Çek →']]) {
-        const tus = document.getElementById(id);
-        if (!tus?.dataset.yukleniyor) continue;
-        delete tus.dataset.yukleniyor;
-        tus.textContent = 'ℹ️ SINA\'da kayıt yok';
-        tus.style.pointerEvents = '';
-        setTimeout(() => { if (!tus.dataset.yukleniyor) tus.textContent = metin; }, 8000);
+      for (const tus of _sinaTuslari()) {
+        if (!tus.dataset.yukleniyor) continue;
+        _sinaTusuAc(tus, 'ℹ️ Kayıt yok');
+        setTimeout(() => { if (!tus.dataset.yukleniyor) _tusYaz(tus); }, 8000);
       }
     }
     if (msg.type === 'SINA_GUNCELLENDI') {
-      // "Hedefleri çek" linkini güncellendi olarak işaretle, sonra sıfırla
-      const cekLink = document.getElementById('asm-hedef-cek-link');
-      if (cekLink) {
-        cekLink.textContent = '✅ Güncellendi';
-        cekLink.style.pointerEvents = '';
-        delete cekLink.dataset.yukleniyor;
-        setTimeout(() => { cekLink.textContent = 'Hedefleri çek →'; }, 3000);
+      for (const tus of _sinaTuslari()) {
+        if (!tus.dataset.yukleniyor) continue;
+        _sinaTusuAc(tus, '✅ Güncellendi');
+        setTimeout(() => { if (!tus.dataset.yukleniyor) _tusYaz(tus); }, 3000);
       }
-      const cekBtn = document.getElementById('asm-hedef-cek-btn');
-      if (cekBtn) {
-        delete cekBtn.dataset.yukleniyor;
-        cekBtn.style.pointerEvents = '';
-        cekBtn.textContent = 'Hedefleri Çek →';
-      }
-      setTimeout(() => { aySeciciDoldur(seciliBirimNo()); veriYukle(true); }, 500);
+      setTimeout(() => { aySeciciDoldur(seciliBirimNo(), true); veriYukle(true); }, 500);
     }
   });
 

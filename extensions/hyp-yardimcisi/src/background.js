@@ -7,24 +7,29 @@
 //
 //   sinaVeri_YYYY_MM  → { birimMap, birimAdlari, guncelleme, kayitZamani, ay, yil, key }
 //   otizmVeri_YYYY_MM → { hedef, yapilan, birimler, ay, yil, zaman }
+//   maasVeri_YYYY_MM  → { birimNo: { nufus|muayene|memnuniyet|asi|izlem: { zaman, veri } } } (maaş sayfası için okunan sayılar; bordro ve maaş yoktur)
 //   hypCache          → { birimNo: { taramaTuru: sayı } }
 //   hypCacheZaman     → { birimNo: HYP'den okunduğu an }
 //   hypBirim          → { aktif: birimNo, liste: { birimNo: ad } } (HYP'nin kurum seçicisi)
+//   birimNufus        → { birimNo: { birimTipi, sabit, aylar: { "YYYY-AA": { nufus, hukumlu } } } } (SINA ya da maaş sayfası; TT sınırı için)
 // ============================================================
 
-// hypMevzuat: hangi hedef hangi ayda geçerli. Firefox'ta manifest yükler, orada importScripts yoktur.
-if (typeof importScripts === 'function') importScripts('mevzuat.js');
+import './ortak.js'; // asmOrtak: ay anahtarı, birim numarası
+import './mevzuat.js'; // hypMevzuat: hangi hedef hangi ayda geçerli
+import { kriterAdi } from './bordro/tt.js';
+import { ttDurumu, birimBilgisi, nufusKaydet } from './tt-hesap.js';
 
 // ── Yerel veri saklama ve hedef hesabı ────────────────────────
+
+const { ayAnahtari, noSade } = asmOrtak; // ay 0-bazlı
 
 const AY_ISIM = ['Ocak','Şubat','Mart','Nisan','Mayıs','Haziran',
                  'Temmuz','Ağustos','Eylül','Ekim','Kasım','Aralık'];
 
 const SINA_ANAHTAR = /^sinaVeri_(\d{4})_(\d{2})$/;
 
-function sinaAnahtari(yil, ay) { // ay 0-bazlı
-  return `sinaVeri_${yil}_${String(ay + 1).padStart(2, '0')}`;
-}
+const sinaAnahtari = (yil, ay) => `sinaVeri_${ayAnahtari(ay, yil, '_')}`;
+const otizmAnahtari = (yil, ay) => `otizmVeri_${ayAnahtari(ay, yil, '_')}`;
 
 async function sinaKaydet({ birimMap, birimAdlari, guncelleme, ay, yil }) {
   const key = sinaAnahtari(yil, ay);
@@ -52,6 +57,16 @@ async function sinaAylar(birimNo) {
     .sort((x, y) => (y.yil - x.yil) || (y.ay - x.ay));
 }
 
+// Maaş sayfası için okunan SINA ekranları. Okunamayan ekranın eski kaydı kalır.
+async function maasVerisiKaydet({ birimNo, sonuc, ay, yil }) {
+  const key = `maasVeri_${ayAnahtari(ay, yil, '_')}`, no = noSade(birimNo), zaman = Date.now();
+  const kayit = (await chrome.storage.local.get(key))[key] || {};
+  const { nufus, muayene, memnuniyet, asi, izlem } = sonuc;
+  const okunan = { nufus, muayene, memnuniyet, asi, izlem: ['gebe', 'lohusa', 'bebekCocuk'].every(k => izlem?.[k]) ? izlem : null };
+  kayit[no] = { ...kayit[no], ...Object.fromEntries(Object.entries(okunan).filter(([, v]) => v).map(([k, veri]) => [k, { zaman, veri }])) };
+  await chrome.storage.local.set({ [key]: kayit });
+}
+
 // HYP'deki "yapılan" sayıları birim bazında ayrı tutulur; görevlendirmede
 // bir birimin sayısı diğerinin görünümüne karışmaz.
 async function hypCacheKaydet(birimNo, yapilan) {
@@ -75,39 +90,38 @@ async function hypCacheGetir(birimNo) {
 async function verileriSil() {
   const hepsi = await chrome.storage.local.get(null);
   const sil = Object.keys(hepsi).filter(
-    k => k === 'hypCache' || k === 'hypCacheZaman' || k === 'hypBirim' || k === 'otizmKodlari' || k === 'sinaBirimBilgi' /* eski sürüm */ || k.startsWith('sinaVeri_') || k.startsWith('otizmVeri_'));
+    k => k === 'hypCache' || k === 'hypCacheZaman' || k === 'hypBirim' || k === 'birimNufus' || k === 'otizmKodlari' || k === 'sinaBirimBilgi' /* eski sürüm */ || /^(sina|otizm|maas)Veri_/.test(k));
   if (sil.length) await chrome.storage.local.remove(sil);
 }
 
-// Bugün dahil, ay sonuna kadar kalan hafta içi gün sayısı.
-function kalanIsGunu(bugun) {
-  const yil = bugun.getFullYear(), ay = bugun.getMonth();
-  const son = new Date(yil, ay + 1, 0).getDate();
-  let sayac = 0;
-  for (let g = bugun.getDate(); g <= son; g++) {
-    const gun = new Date(yil, ay, g).getDay();
-    if (gun !== 0 && gun !== 6) sayac++;
-  }
-  return sayac;
+// Ayın SINA verisi bir sonraki ayın hypAyarlar.sinaKesinGun gününde (1–10, öntanımlı 8) kesinleşir.
+// O gün ya da sonrasında çekilen veri yeniden çekilmez.
+async function sinaKesinMi(veri, ay, yil) {
+  const { hypAyarlar } = await chrome.storage.local.get('hypAyarlar');
+  return veri.kayitZamani >= new Date(yil, ay + 1, hypAyarlar?.sinaKesinGun ?? 8).getTime();
 }
 
-function hedefHesapla(hedefler, istenenAy, istenenYil) {
-  const simdi = new Date();
-  const kalan = (istenenAy === simdi.getMonth() && istenenYil === simdi.getFullYear())
-    ? kalanIsGunu(simdi) : 0;
-
+function hedefHesapla(hedefler) {
   const gunlukHedefler = {};
   for (const [tur, h] of Object.entries(hedefler)) {
     const aylik = h.aylikGereken || 0, yapilan = h.yapilan || 0;
     gunlukHedefler[tur] = {
       aylikHedef: aylik,
       yapilan,
-      kalanIsGunu: kalan,
       yuzde: aylik > 0 ? Math.min(100, Math.round(yapilan / aylik * 100)) : 0,
       devir: h.devir || 0,
     };
   }
-  return { ok: Object.keys(gunlukHedefler).length > 0, gunlukHedefler, kalanIsGunu: kalan };
+  return { ok: Object.keys(gunlukHedefler).length > 0, gunlukHedefler };
+}
+
+
+// HYP panelinin gösterdiği sayılardan TT. kriterler: { SİNA'daki hedef adı: { gereken, yapilan, devir } }
+async function ttHesapla({ birimNo, ay, yil, kriterler }) {
+  const { birimNufus = {} } = await chrome.storage.local.get('birimNufus');
+  const donem = ayAnahtari(ay, yil), birim = birimBilgisi(birimNufus, birimNo, donem);
+  const motorAdli = Object.fromEntries(Object.entries(kriterler).map(([ad, k]) => [kriterAdi(ad), k]).filter(([ad]) => ad));
+  return { ...ttDurumu(motorAdli, donem, birim), nufus: birim.nufus ?? null, nufusDonem: birim.nufusDonem };
 }
 
 // ── Mesajlar ve alarmlar ──────────────────────────────────────
@@ -116,7 +130,7 @@ function hedefHesapla(hedefler, istenenAy, istenenYil) {
 // boşta kalınca Chrome onu durdurur; talep bu yüzden bellekte değil
 // chrome.storage.session içinde tutulur.
 // { ay, yil, hypTabId, sinaTabId, yeniTab, zaman, maas }
-// maas: { birimNo, istek }, yalnız maaş sayfasından gelirse; hedeflerden sonra nüfus, muayene, izlemler de okunur
+// maas: { birimNo, istek }, yalnız maaş sayfasından gelirse; muayene, memnuniyet, aşı ve izlemler de okunur. Boşsa: hedefler, otizm, nüfus
 const TALEP_SURESI_DK = 20;
 
 async function talepOku() {
@@ -148,8 +162,22 @@ async function sekmeyeGit(tabId) {
   if (tab) await chrome.windows.update(tab.windowId, { focused: true });
 }
 
+// Adres açıksa en son kullanılan sekmesine geçer, değilse yeni sekme açar.
+async function sekmeAc(url, desen = url) {
+  const tablar = await chrome.tabs.query({ url: desen }).catch(() => []);
+  tablar.sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0));
+  if (tablar.length) await sekmeyeGit(tablar[0].id);
+  else await chrome.tabs.create({ url, active: true });
+}
+const SAYFALAR = { // mesaj → sekmeAc'ın aldıkları
+  HYP_SEKME_AC: ['https://hyp.saglik.gov.tr', '*://hyp.saglik.gov.tr/*'],
+  SINA_SEKME_AC: ['https://sina.saglik.gov.tr', '*://sina.saglik.gov.tr/*'],
+  MAAS_AC: [chrome.runtime.getURL('src/maas.html')],
+  AYARLAR_AC: [chrome.runtime.getURL('src/settings.html')],
+};
+
 // Maaş sayfasından "Yapılanları Güncelle (HYP)": HYP sekmesi öne gelir,
-// hyp-content.js Yenile tuşunu işaretler; tuşa kullanıcı basar.
+// hyp-content.js "HYP verisi güncelle" tuşunu işaretler; tuşa kullanıcı basar.
 // { maasTabId, hypTabId, birimNo, zaman }
 async function hypTalepOku() {
   const { hypTalep } = await chrome.storage.session.get('hypTalep');
@@ -235,7 +263,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     const ay  = msg.ay  !== undefined ? msg.ay  : new Date().getMonth();
     const yil = msg.yil !== undefined ? msg.yil : new Date().getFullYear();
     if (!hypMevzuat.otizmVar(ay, yil)) { sendResponse({ ok: true }); return false; } // o ayın hedefi değil
-    const key = `otizmVeri_${yil}_${String(ay + 1).padStart(2, '0')}`;
+    const key = otizmAnahtari(yil, ay);
     chrome.storage.local.set({
       [key]: {
         hedef:   msg.otizm?.hedef   ?? 0,   // aggregate (geriye uyum)
@@ -255,6 +283,20 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     return true;
   }
 
+  // ── Maaş sayfası için okunan ekranlar geldi → sakla ──────
+  // Aynı mesajı maaş sayfası da alır; burada yalnız saklanır.
+  case 'MAAS_SINA_SONUC':
+    if (msg.sonuc) maasVerisiKaydet(msg).catch(err => console.error('[BG] Maaş verisi:', err));
+    return false;
+
+  // ── Birimlerin o ayki nüfusu geldi → sakla (HYP paneli kayıt değişince TT'yi yeniler) ─
+  case 'NUFUS_VERI_HAZIR':
+    (async () => {
+      for (const [no, bilgi] of Object.entries(msg.birimler)) await nufusKaydet(no, ayAnahtari(msg.ay, msg.yil), bilgi);
+      sendResponse({ ok: true });
+    })().catch(err => { console.error('[BG] Nüfus kayıt:', err); sendResponse({ ok: false }); });
+    return true;
+
   // ── Hedefler: kayıttan oku + hesapla ───────────────────
   case 'GET_HEDEFLER': {
     const birimNo   = msg.birimNo;
@@ -272,7 +314,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         // ok:false → panel "SINA verisi yok" (yanlış birim gösterilmez).
         // birimNo HİÇ verilmediyse  ilk birim.
         const _birimKeys = veri.birimMap ? Object.keys(veri.birimMap) : [];
-        const _norm = s => (String(s).replace(/\D/g, '').replace(/^0+/, '') || String(s));
+        const _norm = s => (noSade(String(s).replace(/\D/g, '')) || String(s));
         let cozulenBirimNo = null;
         if (birimNo && veri.birimMap) {
           if (veri.birimMap[birimNo]) cozulenBirimNo = birimNo;
@@ -288,9 +330,9 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         // Eski sürümün sakladığı kayıtlarda mevzuat dışı hedef bulunabilir
         const hedefler = hypMevzuat.ayikla(kayitli, istenenAy, istenenYil);
         const otizmVar = hypMevzuat.otizmVar(istenenAy, istenenYil);
-        const hesap = hedefHesapla(hedefler, istenenAy, istenenYil);
+        const hesap = hedefHesapla(hedefler);
         // Otizm verisini chrome.storage.local'dan oku (SINA scrape'ten gelir)
-        const otizmKey = `otizmVeri_${istenenYil}_${String(istenenAy + 1).padStart(2, '0')}`;
+        const otizmKey = otizmAnahtari(istenenYil, istenenAy);
         const otizmRaw = (otizmVar && (await chrome.storage.local.get(otizmKey))[otizmKey]) || null;
         // Görevlendirme: birime özel otizm. otizmRaw.birimler { bNo:{...} }
         // varsa istenen birimNo'nun verisini seç (baştaki 0'lara duyarsız);
@@ -298,11 +340,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         // hyp-content.js değişmeden çalışır.
         let otizmVeri = otizmRaw;
         if (otizmRaw && otizmRaw.birimler && birimNo) {
-          const norm = s => (String(s).replace(/^0+/, '') || '0');
           const bm = otizmRaw.birimler;
-          let hit = bm[birimNo] || bm[norm(birimNo)];
+          let hit = bm[birimNo] || bm[noSade(birimNo) || '0'];
           if (!hit) {
-            const e = Object.entries(bm).find(([k]) => norm(k) === norm(birimNo));
+            const e = Object.entries(bm).find(([k]) => noSade(k) === noSade(birimNo));
             if (e) hit = e[1];
           }
           if (hit) {
@@ -314,6 +355,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         sendResponse({
           ...hesap,
           sinaGuncelleme: veri.guncelleme,
+          sinaOkuma: veri.kayitZamani,          // eklentinin okuduğu an; sinaGuncelleme SINA sayfasındaki yazıdır
+          sinaKesin: await sinaKesinMi(veri, istenenAy, istenenYil),
           sinaAy:  veri.ay  !== undefined ? veri.ay  : istenenAy,
           sinaYil: veri.yil !== undefined ? veri.yil : istenenYil,
           otizm: otizmVeri, otizmVar,
@@ -322,6 +365,13 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       }).catch(() => sendResponse({ ok: false }));
     return true;
   }
+
+  // ── Paneldeki sayılardan tarama-takip katsayısı ──────────
+  case 'TT_HESAPLA':
+    ttHesapla(msg)
+      .then(sendResponse)
+      .catch(err => { console.error('[BG] TT:', err); sendResponse(null); });
+    return true;
 
   // ── HYP "yapılan" sayılarını sakla (birim bazlı) ─────────
   case 'HYP_CACHE_SAVE':
@@ -343,12 +393,17 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       .catch(err => sendResponse({ ok: false, error: err.message }));
     return true;
 
-  // ── Maaş simülasyonu sayfasını aç ─────────────────────────
+  // ── HYP, SİNA, maaş ya da ayarlar sekmesine geç (açık değilse aç) ─
+  case 'HYP_SEKME_AC':
+  case 'SINA_SEKME_AC':
   case 'MAAS_AC':
-    chrome.tabs.create({ url: chrome.runtime.getURL('src/maas.html') });
-    return false;
+  case 'AYARLAR_AC':
+    sekmeAc(...SAYFALAR[msg.type])
+      .then(() => sendResponse({ ok: true }))
+      .catch(() => sendResponse({ ok: false }));
+    return true;
 
-  // ── Maaş sayfası → HYP'de Yenile tuşunu işaretle ─────────
+  // ── Maaş sayfası → HYP'de "HYP verisi güncelle" tuşunu işaretle ─────────
   case 'HYP_GUNCELLE_ISTE':
     hypGuncelleIste(_sender?.tab?.id, msg.birimNo || '')
       .then(sendResponse)
@@ -373,22 +428,6 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   // ── SINA alarm saatini güncelle ───────────────────────────
   case 'SINA_ALARM_YENILE':
     if (typeof msg.saat === 'number') alarmKur(msg.saat); // aynı adlı alarmın yerine geçer
-    return false;
-
-  // ── HYP sekmesine git (varsa aktive et, yoksa yeni aç) ───
-  case 'HYP_SEKME_AC':
-    chrome.tabs.query({ url: '*://hyp.saglik.gov.tr/*' }, (tabs) => {
-      if (tabs.length > 0) {
-        chrome.tabs.update(tabs[0].id, { active: true });
-      } else {
-        chrome.tabs.create({ url: 'https://hyp.saglik.gov.tr', active: true });
-      }
-    });
-    return false;
-
-  // ── Ayarlar sayfasını aç ──────────────────────────────────
-  case 'AYARLAR_AC':
-    chrome.tabs.create({ url: chrome.runtime.getURL('src/settings.html') });
     return false;
 
   // ── HYP → "Hedefleri çek": SINA sekmesi aç/bul, scrape başlat ──
